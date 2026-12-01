@@ -1,0 +1,603 @@
+/* 《淺晝》engine — pure game logic. Runs in the browser (window.QZ) and in node (module.exports). */
+(function (root) {
+'use strict';
+const SLOTS = ['上午', '午後', '夜晚'];
+const WEEK = ['一', '二', '三', '四', '五', '六', '日'];
+const PUBLIC = ['grev', 'jasp', 'hugh', 'bram', 'theo', 'raph', 'elia', 'zieg', 'thane', 'joren'];
+const SEVENTH = ['grev', 'jasp', 'hugh', 'bram', 'theo'];
+const HIDDEN = { flor: 'flor_unlocked', azel: 'azel_unlocked', cass: 'cass_unlocked' };
+const LAST_DAY = 80;
+
+function mulberry(a) { return function () { a |= 0; a = a + 0x6D2B79F5 | 0; let t = Math.imul(a ^ a >>> 15, 1 | a); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; }; }
+const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+
+class Game {
+  constructor(D, io, persist) {
+    this.D = D; this.io = io; this.P = persist || { endings: {}, cgs: {}, quotes: {}, seenScenes: {} };
+    this.condCache = {};
+    this.S = null;
+  }
+  // ---------- state ----------
+  fresh(name, nick, seed) {
+    const chars = {};
+    for (const c of Object.keys(this.D.chars)) chars[c] = { met: 0, aff: 0, trust: 0, jeal: 0, bond: 0, stage: 0, last: -99, seen: 0 };
+    this.S = {
+      v: 1, name: name || '亞思', nick: nick || '亞希', day: 1, slot: 2, wx: '晴', chapter: 0,
+      seed: (seed == null ? (Math.random() * 2 ** 31) | 0 : seed), chars, pairs: {}, flags: {}, know: {},
+      notes: [], diary: [], today: [], letters: [], dates: [], foot: {}, seenEv: {}, cyc: {}, done: {},
+      load: 0, courage: 0, lies: { told: 0, caught: 0 }, roster: [], tmp: {}, stack: [], after: null, phase: 'start',
+      quotes: [], log: { wander: 0, find: 0, found: 0, miss: 0 }, ending: null, display: { bg: null, bgm: null, show: [] }
+    };
+    return this.S;
+  }
+  rnd() { const r = mulberry(this.S.seed)(); this.S.seed = (this.S.seed + 0x9E3779B9 + ((r * 1e9) | 0)) | 0; return r; }
+  pick(arr) { return arr[Math.floor(this.rnd() * arr.length)]; }
+  wpick(items, wf) { let tot = 0; const ws = items.map(x => { const w = Math.max(0, wf(x)); tot += w; return w; }); if (tot <= 0) return null; let r = this.rnd() * tot; for (let i = 0; i < items.length; i++) { r -= ws[i]; if (r <= 0) return items[i]; } return items[items.length - 1]; }
+  // ---------- helpers exposed to script conditions ----------
+  get H() {
+    const S = this.S, g = this;
+    if (this._H && this._H.S === S) return this._H;
+    const H = {
+      S,
+      aff: c => S.chars[c].aff, trust: c => S.chars[c].trust, jeal: c => S.chars[c].jeal, bond: c => S.chars[c].bond,
+      stage: c => S.chars[c].stage, met: c => !!S.chars[c].met, f: k => S.flags[k] || 0, know: k => !!S.know[k],
+      pair: (a, b) => S.pairs[[a, b].sort().join('+')] || 0, seen: id => !!S.seenEv[id], caught: () => !!S.tmp.caught,
+      rnd: p => g.rnd() < p, get day() { return S.day; }, get slot() { return S.slot; }, get wx() { return S.wx; },
+      get load() { return S.load; }, get courage() { return S.courage; }, get ch() { return S.chapter; },
+      get lies() { return S.lies.told; }, get comp() { return S.tmp.comp || ''; }, get enc() { return S.tmp.enc || ''; },
+      get loc() { return S.tmp.loc || ''; }, wk: () => (S.day - 4 + 700) % 7,
+      top: () => g.topChar(), metCount: () => PUBLIC.filter(c => S.chars[c].met).length
+    };
+    this._H = H; return H;
+  }
+  cond(expr) {
+    if (!expr) return true;
+    let fn = this.condCache[expr];
+    if (!fn) { fn = this.condCache[expr] = new Function('H', 'with (H) { return (' + expr + '); }'); }
+    try { return !!fn(this.H); } catch (e) { this.io.error && this.io.error('cond: ' + expr + ' → ' + e.message); return false; }
+  }
+  visible(c) { if (HIDDEN[c]) return !!this.S.flags[HIDDEN[c]]; return true; }
+  charName(c) {
+    const d = this.D.chars[c], s = this.S.chars[c];
+    if (d.alias && !this.S.flags[d.alias.flag]) return d.alias.n;
+    return d.n;
+  }
+  metList() { return Object.keys(this.D.chars).filter(c => this.S.chars[c].met && this.visible(c)); }
+  topChar() { let b = null; for (const c of this.metList()) if (!b || this.S.chars[c].aff > this.S.chars[b].aff) b = c; return b; }
+  // ---------- effects ----------
+  applyEff(list) {
+    const S = this.S;
+    for (const e of list || []) {
+      switch (e[0]) {
+        case 'aff': case 'trust': case 'jeal': {
+          const ch = S.chars[e[1]]; ch[e[0]] = clamp(ch[e[0]] + e[2], -10, 60);
+          if (e[0] === 'aff' && e[2] > 0) this.ripple(e[1], e[2]);
+          break; }
+        case 'bond': { const ch = S.chars[e[1]]; ch.bond = clamp(ch.bond + e[2], 0, 100); this.restage(e[1]); break; }
+        case 'stage': { const ch = S.chars[e[1]]; ch.stage = Math.max(ch.stage, e[2]); break; }
+        case 'pair': { const k = [e[1], e[2]].sort().join('+'); S.pairs[k] = clamp((S.pairs[k] || 0) + e[3], -20, 100); break; }
+        case 'flag': S.flags[e[1]] = e[2]; break;
+        case 'unflag': delete S.flags[e[1]]; break;
+        case 'know': if (!S.know[e[1]]) { S.know[e[1]] = S.day; } break;
+        case 'load': S.load = clamp(S.load + e[1], 0, 100); break;
+        case 'courage': S.courage = clamp(S.courage + e[1], 0, 30); break;
+      }
+    }
+  }
+  // affection with one person can make a jealous other a little more jealous (only those who care already)
+  ripple(c, n) {
+    const S = this.S; if (!S.tmp.witness) return;
+    for (const w of S.tmp.witness) if (w !== c && S.chars[w].aff >= 6) S.chars[w].jeal = clamp(S.chars[w].jeal + 1, -10, 60);
+  }
+  restage(c) {
+    // ch1: contact (1) after first guiding; half bond (2) needs ch2 flag; 3/4 need story flags (later chapters)
+    const ch = this.S.chars[c], F = this.S.flags;
+    if (ch.bond >= 5 && ch.stage < 1) ch.stage = 1;
+    if (ch.bond >= 35 && F['bond2_open'] && F['story_' + c + '_2'] && ch.stage < 2) ch.stage = 2;
+    if (ch.bond >= 60 && F['confess_' + c] && ch.stage < 3) ch.stage = 3;
+    if (ch.bond >= 90 && F['story_' + c + '_final'] && F['intim_' + c + '_3'] && ch.stage < 4) ch.stage = 4;
+  }
+  note(t, kind) { const S = this.S; if (S.notes.some(n => n.t === t)) return; S.notes.push({ d: S.day, s: S.slot, t, k: kind || 'rumor' }); if (S.notes.length > 120) S.notes.shift(); this.io.notify && this.io.notify('手帳裡多了一行。'); }
+  diaryLine(t) { if (!this.S.today.includes(t)) this.S.today.push(t); }
+  sub(t) { return t.replace(/\{name\}/g, this.S.name).replace(/\{nick\}/g, this.S.nick); }
+
+  // ---------- script interpreter ----------
+  push(scene, ctx) {
+    if (!this.D.scenes[scene]) { this.io.error && this.io.error('missing scene ' + scene); return; }
+    this.S.stack.push({ sc: scene, pc: 0 });
+    this.P.seenScenes[scene] = 1;
+  }
+  async step() {
+    const S = this.S, fr = S.stack[S.stack.length - 1];
+    const ops = this.D.scenes[fr.sc];
+    const op = ops[fr.pc];
+    if (!op) { S.stack.pop(); return; }
+    fr.pc++;
+    switch (op[0]) {
+      case 'say': {
+        let who = op[1];
+        if (who && this.D.chars[who]) who = this.charName(who);
+        who = who ? this.sub(who) : '';
+        this.lastSay = { who, text: this.sub(op[2]), kind: op[3] };
+        await this.io.say(this.lastSay, () => { fr.pc--; return this.snapshot(); });
+        break; }
+      case 'jmp': fr.pc = op[1]; break;
+      case 'jmpf': if (!this.cond(op[1])) fr.pc = op[2]; break;
+      case 'choice': {
+        const opts = op[2].map((o, i) => ({ i, t: this.sub(o.t), lie: !!o.lie, ok: this.cond(o.c) })).filter(o => o.ok);
+        if (!opts.length) { this.io.error && this.io.error('no options in ' + fr.sc); break; }
+        fr.pc--; const snap = this.snapshot(); fr.pc++;
+        this.lastChoiceSnap = snap; this.io.choiceSnap && this.io.choiceSnap(snap);
+        const k = await this.io.choose(this.sub(op[1] || ''), opts);
+        const o = op[2][opts[k] ? opts[k].i : opts[0].i];
+        S.tmp.caught = false;
+        if (o.lie) {
+          S.lies.told++;
+          const per = this.D.chars[o.lie] ? this.D.chars[o.lie].perceive : 0.4;
+          if (this.rnd() < per) { S.tmp.caught = true; S.lies.caught++; }
+        }
+        this.applyEff(o.e);
+        fr.pc = o.to; break; }
+      case 'eff': this.applyEff(op[1]); break;
+      case 'bg': S.display.bg = op[1]; this.io.bg && await this.io.bg(op[1]); break;
+      case 'bgm': S.display.bgm = op[1]; this.io.bgm && this.io.bgm(op[1]); break;
+      case 'show': S.display.show = S.display.show.filter(x => x[0] !== op[1]).concat([[op[1], op[2]]]).slice(-3); this.io.show && this.io.show(S.display.show, this); break;
+      case 'hide': S.display.show = op[1] === 'all' ? [] : S.display.show.filter(x => x[0] !== op[1]); this.io.show && this.io.show(S.display.show, this); break;
+      case 'cg': this.P.cgs[op[1]] = 1; this.io.cg && await this.io.cg(op[1], op[2]); break;
+      case 'title': this.io.title && await this.io.title(this.sub(op[1])); break;
+      case 'time': S.day = op[1]; S.slot = op[2]; this.io.clock && this.io.clock(this); break;
+      case 'meet': S.chars[op[1]].met = 1; S.chars[op[1]].last = S.day; break;
+      case 'unmeet': S.chars[op[1]].met = 0; break;
+      case 'note': this.note(this.sub(op[1])); break;
+      case 'diary': this.diaryLine(this.sub(op[1])); break;
+      case 'quote': { const q = { c: op[1], t: this.sub(op[2]), d: S.day }; if (!S.quotes.some(x => x.t === q.t)) S.quotes.push(q); this.P.quotes[q.c + ':' + q.t] = 1; break; }
+      case 'date': { const d = { c: op[1], slot: op[2], loc: op[3], day: S.day + op[4] }; S.dates = S.dates.filter(x => !(x.day === d.day && x.slot === d.slot)); S.dates.push(d); this.io.notify && this.io.notify('約好了：第' + d.day + '日' + SLOTS[d.slot] + '・' + this.D.locs[d.loc].n); break; }
+      case 'letter': this.queueLetter(op[1], true); break;
+      case 'call': this.push(op[1]); break;
+      case 'fx': this.io.fx && await this.io.fx(op[1]); break;
+      case 'wait': this.io.wait && await this.io.wait(op[1]); break;
+      case 'end': S.stack.pop(); break;
+    }
+  }
+  snapshot() { return JSON.parse(JSON.stringify(this.S)); }
+  restore(snap) { this.S = JSON.parse(JSON.stringify(snap)); this._H = null; for (const [k, v] of Object.entries(this.S.tmpScenes || {})) this.D.scenes[k] = v; }
+
+  // ---------- main loop ----------
+  async run() {
+    this.running = true;
+    while (this.running) {
+      if (this.S.stack.length) { await this.step(); continue; }
+      if (this.S.after) { const a = this.S.after; this.S.after = null; await this.afterAct(a); continue; }
+      if (this.S.phase === 'end') { this.running = false; this.io.finished && await this.io.finished(this.S.ending); break; }
+      await this.hub();
+    }
+  }
+  stop() { this.running = false; }
+  async afterAct(a) {
+    if (a === 'endslot') return await this.endSlot();
+    if (a === 'menu') return; // back to hub same slot
+  }
+  festival() { return (this.D.festivals || []).find(f => this.S.day >= f.d0 && this.S.day <= f.d1) || null; }
+  examWeek() { return (this.D.exams || []).some(e => this.S.day >= e[0] && this.S.day <= e[1]); }
+  async hub() {
+    const S = this.S, D = this.D;
+    // 1) forced story events for this day/slot
+    const ev = D.main.find(e => !S.done[e.id] && e.day <= S.day && (e.day === S.day ? e.slot <= S.slot : e.late) && this.cond(e.cond));
+    if (ev) {
+      S.done[ev.id] = 1; S.tmp = { forced: ev.id };
+      if (ev.chapter != null) S.chapter = ev.chapter;
+      this.push(ev.scene); S.after = ev.free ? 'menu' : 'endslot';
+      if (!ev.free) S.slotUsed = true;
+      return;
+    }
+    if (S.phase === 'start') S.phase = 'play';
+    if (!S.slotStarted) {
+      S.slotStarted = true;
+      this.io.autosave && this.io.autosave(this);
+      // letters arrive
+      this.letterTick();
+      // someone comes to find her
+      if (await this.visitTick()) return;
+    }
+    // 2) free action
+    const spec = this.menuSpec();
+    const act = await this.io.hub(spec, this);
+    if (!act) return;
+    await this.doAct(act);
+  }
+  menuSpec() {
+    const S = this.S, D = this.D;
+    const locs = this.availLocs();
+    const date = S.dates.find(d => d.day === S.day && d.slot === S.slot);
+    const wk = (S.day - 4 + 700) % 7;
+    const acts = [];
+    if (date) acts.push({ k: 'date', label: '赴約', sub: this.charName(date.c) + '・' + D.locs[date.loc].n });
+    acts.push({ k: 'wander', label: '閒逛', sub: '只選地方，不知道會遇見誰' });
+    const findable = this.metList().filter(c => !D.chars[c].nofind || S.flags[D.chars[c].nofind]);
+    if (findable.length) acts.push({ k: 'find', label: '去找人', sub: '猜他會在哪裡——可能撲空' });
+    if (S.slot === 0 && wk < 5 && S.chapter >= 1) acts.push({ k: 'class', label: '上課', sub: '銀階講堂的課表' });
+    if (S.flags.guide_open && S.slot > 0) acts.push({ k: 'guide', label: '疏導練習', sub: '疏導室・和誰一起' + (S.load >= 70 ? '（妳的手太冷了）' : '') });
+    acts.push({ k: 'rest', label: '休息', sub: S.slot === 2 ? '早點回房，點一盞燈' : '回房躺一下' });
+    const guideable = this.metList().filter(c => D.guide[c] && this.cond(D.guideCond && D.guideCond[c]));
+    return { day: S.day, slot: S.slot, wx: S.wx, wk, acts, locs, findable, guideable, date, fest: this.festival(), exam: this.examWeek(), load: S.load };
+  }
+  availLocs() {
+    const S = this.S, D = this.D, out = [];
+    for (const [id, L] of Object.entries(D.locs)) {
+      if (!L.s.includes(S.slot) && !(L.rainSlots && S.wx !== '晴' && L.rainSlots.includes(S.slot))) continue;
+      if (L.cond && !this.cond(L.cond)) continue;
+      let mood = L.m[(S.day + S.slot) % L.m.length];
+      if (S.slot === 2 && L.nm) mood = L.nm[(S.day) % L.nm.length];
+      if (S.wx !== '晴' && L.wm && L.wm[S.wx]) mood = L.wm[S.wx];
+      out.push({ id, n: L.n, mood, out: !!L.out, closed: !!(L.out && L.rainClosed && S.wx === '雨') });
+    }
+    return out;
+  }
+  // presence model: probability that c is at loc right now
+  presence(c, loc) {
+    const S = this.S, D = this.D, ch = S.chars[c];
+    if (!this.canAppear(c)) return 0;
+    const sc = D.sched[c] || {}; let w = (sc[loc] || [0, 0, 0])[S.slot] || 0;
+    if (S.wx !== '晴' && D.wxmod[c] && D.wxmod[c][S.wx] && D.wxmod[c][S.wx][loc] != null) w = D.wxmod[c][S.wx][loc][S.slot] != null ? D.wxmod[c][S.wx][loc][S.slot] : D.wxmod[c][S.wx][loc];
+    const wk = (S.day - 4 + 700) % 7;
+    if (wk >= 5 && D.chars[c].weekend && D.chars[c].weekend[loc] != null) w = D.chars[c].weekend[loc];
+    let p = w / 10 * 0.62;
+    if (this.examWeek()) p *= 0.8;
+    // closer → more likely to drift toward where she often is (dorm corridor, mess) at night/afternoon
+    if (ch.aff >= 10 && (loc === 'dorm' || loc === 'mess' || loc === 'green')) p += 0.06;
+    if (ch.jeal >= 6 && D.chars[c].jealDrift) p += 0.08;
+    // footprint: he was seen heading this way
+    const f = S.foot[c]; if (f && f.loc === loc && (S.day * 3 + S.slot) - (f.day * 3 + f.slot) <= 3) p += 0.25;
+    return clamp(p, 0, 0.6);
+  }
+  canAppear(c) {
+    const S = this.S, D = this.D, d = D.chars[c];
+    if (!this.visible(c)) return false;
+    if (S.chapter < 1) return false;
+    if (!S.chars[c].met && !d.wildMeet) return false;
+    if (d.appear && !this.cond(d.appear)) return false;
+    return true;
+  }
+  // ---------- actions ----------
+  async doAct(act) {
+    const S = this.S, D = this.D;
+    S.tmp = { loc: act.loc || '' };
+    switch (act.k) {
+      case 'wander': S.log.wander++; return this.wander(act.loc, act.comp);
+      case 'find': S.log.find++; return this.find(act.c, act.loc);
+      case 'date': return this.goDate();
+      case 'class': return this.goClass();
+      case 'guide': return this.goGuide(act.c);
+      case 'rest': return this.rest();
+    }
+  }
+  needsCompanionAsk(loc) { const L = this.D.locs[loc]; return this.S.slot === 2 && L && (L.out || L.dark); }
+  companions() { return this.metList().filter(c => this.D.walk[c] && (this.S.chars[c].aff >= 3 || c === 'joren') && (!this.D.chars[c].walkCond || this.cond(this.D.chars[c].walkCond))); }
+  async wander(loc, comp) {
+    const S = this.S, D = this.D, L = D.locs[loc];
+    S.tmp.loc = loc; S.slotUsed = true;
+    await this.io.bg(loc); S.display.bg = loc; S.display.show = []; this.io.show && this.io.show([], this);
+    if (S.slot === 2 && this.needsCompanionAsk(loc)) {
+      if (comp) {
+        S.tmp.comp = comp; S.chars[comp].aff += 1; S.chars[comp].last = S.day; S.chars[comp].seen++;
+        this.push(D.walk[comp]); S.after = 'endslot';
+        // walking together may be seen by someone (resolved next day)
+        const seer = this.metList().filter(c => c !== comp && S.chars[c].aff >= 4 && this.presence(c, loc) > 0.1);
+        if (seer.length && this.rnd() < 0.35) { const w = this.pick(seer); S.flags['seen_' + w] = comp; }
+        return;
+      }
+      S.courage += 1;
+    }
+    // who is here?
+    const cands = Object.keys(D.chars).filter(c => this.canAppear(c));
+    const present = cands.filter(c => this.rnd() < this.presence(c, loc));
+    // drop to at most two
+    let chosen = null;
+    if (present.length) {
+      chosen = this.wpick(present, c => (this.hasFresh(c, loc) ? 3 : 1) * (S.chars[c].met ? 1 : 2));
+    }
+    if (chosen) {
+      const ev = this.pickEvent(chosen, loc);
+      if (ev) {
+        S.tmp.enc = chosen; S.tmp.witness = present.filter(x => x !== chosen && S.chars[x].met);
+        this.markSeen(chosen, ev);
+        this.push(ev.scene); S.after = 'endslot'; return;
+      }
+    }
+    // nobody (or nothing to play): footprint / rumor / atmosphere
+    const r = this.rnd();
+    if (r < 0.4 && this.traceAt(loc)) { S.after = 'endslot'; return; }
+    if (r < 0.65 && this.rumor()) { S.after = 'endslot'; return; }
+    this.atmos(loc); S.after = 'endslot';
+  }
+  hasFresh(c, loc) { return (this.D.events[c] || []).some(e => e.once && !this.S.seenEv[e.id] && this.evOk(Object.assign({ c }, e), loc)); }
+  evOk(e, loc) {
+    const S = this.S;
+    if (e.locs && !e.locs.includes(loc)) return false;
+    if (e.slots && !e.slots.includes(S.slot)) return false;
+    if (e.first && S.chars[e.c].met) return false;
+    if (!e.first && !S.chars[e.c].met) return false;
+    if (e.once && S.seenEv[e.id]) return false;
+    if (e.gap && S.chars[e.c].lastEv != null && S.day - S.chars[e.c].lastEv < e.gap) return false;
+    return this.cond(e.cond);
+  }
+  pickEvent(c, loc) {
+    const evs = (this.D.events[c] || []).map(e => Object.assign({ c }, e)).filter(e => this.evOk(e, loc));
+    const once = evs.filter(e => e.once);
+    if (once.length) return this.wpick(once, e => e.w || 1);
+    const rep = evs.filter(e => !e.once);
+    if (!rep.length) return null;
+    // cycle repeatables: least recently played first
+    const cy = this.S.cyc; rep.sort((a, b) => (cy[a.id] || 0) - (cy[b.id] || 0));
+    const minv = cy[rep[0].id] || 0; const pool = rep.filter(e => (cy[e.id] || 0) === minv);
+    const e = this.pick(pool); return e;
+  }
+  markSeen(c, ev) {
+    const S = this.S, ch = S.chars[c];
+    S.seenEv[ev.id] = S.day; S.cyc[ev.id] = (S.cyc[ev.id] || 0) + 1 + S.day / 1000;
+    ch.last = S.day; ch.seen++; if (ev.once) ch.lastEv = S.day;
+    delete S.foot[c];
+  }
+  traceAt(loc) {
+    const S = this.S, D = this.D;
+    // someone who usually comes here, at some slot
+    const who = this.metList().filter(c => this.canAppear(c) && D.traces[c] && ((D.sched[c] || {})[loc] || [0, 0, 0]).some(x => x >= 3));
+    if (!who.length) return false;
+    const c = this.pick(who);
+    const next = this.likelyLoc(c, (S.slot + 1) % 3);
+    S.foot[c] = { loc: next || loc, day: S.day, slot: S.slot };
+    S.tmp.trace = c;
+    const line = this.pick(D.traces[c]);
+    this.pushTemp([['say', '', line, ''], ['say', '', '（' + this.pick(D.traceThink) + '）', 'i']]);
+    const nm = D.locs[next || loc].n;
+    this.note(this.sub(this.pick(D.traceNotes).replace('$who', this.charName(c)).replace('$loc', nm)), 'foot');
+    this.diaryLine(this.pick(D.traceDiary).replace('$who', this.charName(c)));
+    return true;
+  }
+  likelyLoc(c, slot) {
+    const sc = this.D.sched[c] || {}; let best = null, bw = 0;
+    for (const [l, w] of Object.entries(sc)) { const v = (w[slot] || 0) + this.rnd() * 2; if (v > bw) { bw = v; best = l; } }
+    return best;
+  }
+  rumor() {
+    const S = this.S, D = this.D;
+    const pool = D.rumors.filter(r => !S.notes.some(n => n.t === this.sub(r.t)) && this.cond(r.c) && (!r.who || S.chars[r.who].met));
+    if (!pool.length) return false;
+    const r = this.pick(pool);
+    this.pushTemp([['say', '', this.sub(r.scene || r.heard || ('有人在旁邊壓低聲音說話。你沒有刻意去聽，可是幾個字還是落進耳朵裡。')), ''], ['say', '', '「' + this.sub(r.t) + '」', '']]);
+    this.note(this.sub(r.t)); if (r.know) S.know[r.know] = S.know[r.know] || S.day;
+    return true;
+  }
+  atmos(loc) {
+    const S = this.S, D = this.D, list = (D.atmos[loc] || []).concat(D.atmos._any || []);
+    const pool = list.filter(s => true);
+    const cy = S.cyc; pool.sort((a, b) => (cy['A:' + a] || 0) - (cy['A:' + b] || 0));
+    const minv = cy['A:' + pool[0]] || 0; const sc = this.pick(pool.filter(s => (cy['A:' + s] || 0) === minv));
+    cy['A:' + sc] = (cy['A:' + sc] || 0) + 1; this.push(sc);
+  }
+  pushTemp(ops) { const id = '__tmp' + (this.tmpN = (this.tmpN || 0) + 1) % 4; this.D.scenes[id] = ops.concat([['end']]); this.S.tmpScenes = this.S.tmpScenes || {}; this.S.tmpScenes[id] = this.D.scenes[id]; this.push(id); }
+  async find(c, loc) {
+    const S = this.S, D = this.D, ch = S.chars[c];
+    S.tmp.loc = loc; S.slotUsed = true; S.tmp.target = c;
+    await this.io.bg(loc); S.display.bg = loc; S.display.show = []; this.io.show && this.io.show([], this);
+    let p = this.presence(c, loc);
+    let pf = p > 0 ? Math.min(0.85, p * 1.45 + (ch.aff >= 8 ? 0.08 : 0)) : 0.03;
+    if (D.chars[c].steady) pf = Math.min(0.88, pf + 0.15);
+    const f = S.foot[c]; if (f && f.loc === loc) pf = Math.min(0.9, pf + 0.15);
+    if (this.canAppear(c) && this.rnd() < pf) {
+      S.log.found++;
+      const ev = this.pickEvent(c, loc);
+      const hang = (D.hang[c] || []).filter(h => this.cond(h.c));
+      S.tmp.enc = c;
+      if (ev && ev.once) { this.markSeen(c, ev); this.push(ev.scene); }
+      else if (hang.length) {
+        const cy = S.cyc; hang.sort((a, b) => (cy['H:' + a.scene] || 0) - (cy['H:' + b.scene] || 0));
+        const mv = cy['H:' + hang[0].scene] || 0; const h = this.pick(hang.filter(x => (cy['H:' + x.scene] || 0) === mv));
+        cy['H:' + h.scene] = (cy['H:' + h.scene] || 0) + 1; ch.last = S.day; ch.seen++; delete S.foot[c];
+        this.push(h.scene);
+      } else if (ev) { this.markSeen(c, ev); this.push(ev.scene); }
+      else { this.miss(c, loc); }
+      S.after = 'endslot'; return;
+    }
+    S.log.miss++;
+    this.miss(c, loc); S.after = 'endslot';
+  }
+  miss(c, loc) {
+    const S = this.S, D = this.D, r = this.rnd();
+    // 1) trace of him (he just left) — boosts next search
+    if (r < 0.5 && D.traces[c] && ((D.sched[c] || {})[loc] || [0, 0, 0]).some(x => x > 0)) {
+      const next = this.likelyLoc(c, (S.slot + 1) % 3);
+      S.foot[c] = { loc: next, day: S.day, slot: S.slot };
+      this.pushTemp([['say', '', this.pick(D.missOpen), ''], ['say', '', this.pick(D.traces[c]), ''], ['say', '', '（' + this.pick(D.traceThink) + '）', 'i']]);
+      this.note(this.pick(D.traceNotes).replace('$who', this.charName(c)).replace('$loc', D.locs[next].n), 'foot');
+      this.diaryLine(this.pick(D.missDiary).replace('$who', this.charName(c)));
+      return;
+    }
+    // 2) meet someone else instead
+    if (r < 0.78) {
+      const others = Object.keys(D.chars).filter(x => x !== c && this.canAppear(x) && S.chars[x].met && this.rnd() < this.presence(x, loc) * 1.3);
+      if (others.length) {
+        const o = this.pick(others); const ev = this.pickEvent(o, loc);
+        if (ev) { S.tmp.enc = o; this.markSeen(o, ev); this.push(ev.scene); this.pushTemp([['say', '', this.pick(D.missOpen), ''], ['say', '', '（' + this.pick(D.missOther).replace('$who', this.charName(c)) + '）', 'i']]); this.diaryLine(this.pick(D.missDiary).replace('$who', this.charName(c))); return; }
+      }
+    }
+    // 3) nothing — only the place
+    this.pushTemp([['say', '', this.pick(D.missOpen), ''], ['say', '', '（' + this.pick(D.missEmpty).replace('$who', this.charName(c)) + '）', 'i']]);
+    this.diaryLine(this.pick(D.missDiary).replace('$who', this.charName(c)));
+  }
+  async goDate() {
+    const S = this.S, D = this.D;
+    const d = S.dates.find(x => x.day === S.day && x.slot === S.slot); S.dates = S.dates.filter(x => x !== d);
+    S.slotUsed = true; S.tmp.loc = d.loc;
+    await this.io.bg(d.loc); S.display.bg = d.loc;
+    const fest = this.festival();
+    if (this.rnd() < 0.88 && this.canAppear(d.c)) {
+      const evs = (D.dateScenes && D.dateScenes[d.c] || []).filter(h => this.cond(h.c));
+      S.chars[d.c].last = S.day; S.chars[d.c].seen++; S.chars[d.c].aff += 1;
+      S.tmp.enc = d.c;
+      if (evs.length) { const cy = S.cyc; evs.sort((a, b) => (cy['D:' + a.scene] || 0) - (cy['D:' + b.scene] || 0)); const h = evs[0]; cy['D:' + h.scene] = (cy['D:' + h.scene] || 0) + 1; this.push(h.scene); }
+      else { const hang = (D.hang[d.c] || []).filter(h => this.cond(h.c)); this.push(this.pick(hang).scene); }
+    } else {
+      // stood up — a note and a later make-up
+      this.pushTemp([['say', '', this.pick(D.dateMiss).replace('$who', this.charName(d.c)), ''], ['say', '', '（' + this.pick(D.dateMissThink) + '）', 'i']]);
+      this.queueLetter('sorry_' + d.c, true);
+      this.diaryLine(this.pick(D.missDiary).replace('$who', this.charName(d.c)));
+    }
+    S.after = 'endslot';
+  }
+  async goClass() {
+    const S = this.S, D = this.D; S.slotUsed = true; S.tmp.loc = 'hall';
+    await this.io.bg('hall'); S.display.bg = 'hall';
+    const pool = D.classes.filter(c => this.cond(c.c) && !(c.once && S.seenEv['C:' + c.scene]));
+    const cy = S.cyc; pool.sort((a, b) => (cy['C:' + a.scene] || 0) - (cy['C:' + b.scene] || 0));
+    const once = pool.filter(c => c.once); const pickc = once.length ? once[0] : pool[0];
+    cy['C:' + pickc.scene] = (cy['C:' + pickc.scene] || 0) + 1; S.seenEv['C:' + pickc.scene] = S.day;
+    S.flags.classes = (S.flags.classes || 0) + 1;
+    this.push(pickc.scene); S.after = 'endslot';
+  }
+  async goGuide(c) {
+    const S = this.S, D = this.D; S.slotUsed = true; S.tmp.loc = 'clinic'; S.tmp.enc = c;
+    await this.io.bg('clinic'); S.display.bg = 'clinic';
+    S.chars[c].last = S.day; S.chars[c].seen++;
+    this.push(D.guide[c]); S.after = 'endslot';
+  }
+  async rest() {
+    const S = this.S; S.slotUsed = true;
+    S.load = clamp(S.load - (S.slot === 2 ? 20 : 12), 0, 100);
+    await this.io.bg('room'); S.display.bg = 'room';
+    const pool = this.D.restScenes.filter(r => r.slot.includes(S.slot) && this.cond(r.c));
+    const cy = S.cyc; pool.sort((a, b) => (cy['R:' + a.scene] || 0) - (cy['R:' + b.scene] || 0));
+    const r = pool[0]; cy['R:' + r.scene] = (cy['R:' + r.scene] || 0) + 1;
+    this.push(r.scene); S.after = 'endslot';
+  }
+  // ---------- letters ----------
+  queueLetter(id, force) {
+    const S = this.S, L = this.D.letters.find(x => x.id === id);
+    if (!L) return false;
+    if (S.letters.some(x => x.id === id) && !L.repeat) return false;
+    if (!this.visible(L.from) || !S.chars[L.from].met) return false;
+    S.letters.push({ id, d: S.day, s: S.slot, read: 0, reply: null });
+    this.io.notify && this.io.notify('信箱裡有一封新的紙條。');
+    return true;
+  }
+  letterTick() {
+    const S = this.S; if (S.slot === 0 || S.chapter < 1) return;
+    if (this.rnd() > 0.38) return;
+    const pool = this.D.letters.filter(L => !L.manual && !S.letters.some(x => x.id === L.id) && S.chars[L.from].met && this.visible(L.from) && this.cond(L.c));
+    if (!pool.length) return;
+    const L = this.wpick(pool, l => 1 + Math.max(0, S.chars[l.from].aff) / 4);
+    this.queueLetter(L.id);
+  }
+  replyLetter(idx, k) {
+    const S = this.S, it = S.letters[idx]; if (!it || it.reply != null) return null;
+    const L = this.D.letters.find(x => x.id === it.id); const r = L.replies[k]; if (!r) return null;
+    it.reply = k; this.applyEff(r.e); S.chars[L.from].aff += 1;
+    return r.r || '';
+  }
+  async visitTick() {
+    const S = this.S, D = this.D; if (S.chapter < 1 || S.day < 6) return false;
+    const cands = this.metList().filter(c => D.visits[c] && this.canAppear(c) && S.chars[c].aff >= 6 && S.day - S.chars[c].last >= 4);
+    if (!cands.length || this.rnd() > 0.35) return false;
+    const c = this.pick(cands);
+    const pool = D.visits[c].filter(v => this.cond(v.c) && !S.seenEv['V:' + v.scene]);
+    if (!pool.length) return false;
+    const v = pool[0]; S.seenEv['V:' + v.scene] = S.day; S.chars[c].last = S.day; S.chars[c].seen++;
+    S.tmp = { enc: c, visit: 1 };
+    this.push(v.scene); S.after = 'menu'; // a visit doesn't use up her slot
+    return true;
+  }
+  // ---------- time ----------
+  async endSlot() {
+    const S = this.S;
+    S.slotStarted = false; S.slotUsed = false; S.tmp = {}; S.stack = []; S.tmpScenes = {};
+    S.display.show = [];
+    if (S.slot < 2) { S.slot++; return; }
+    await this.endDay();
+  }
+  async endDay() {
+    const S = this.S, D = this.D;
+    // diary
+    const e = this.composeDiary();
+    S.diary.push(e); if (S.diary.length > 100) S.diary.shift();
+    this.lastDiary = e;
+    S.today = [];
+    // people drift
+    for (const c of this.metList()) { const ch = S.chars[c]; if (ch.jeal > 0 && this.rnd() < 0.3) ch.jeal--; }
+    S.load = clamp(S.load - 15, 0, 100);
+    // "seen" consequences next day
+    for (const k of Object.keys(S.flags)) if (k.startsWith('seen_') && typeof S.flags[k] === 'string') { const w = k.slice(5); S.chars[w].jeal += 2; S.flags['seenx_' + w] = S.flags[k]; delete S.flags[k]; }
+    S.day++; S.slot = 0;
+    S.wx = this.weatherFor(S.day);
+    if (S.day > LAST_DAY) { this.decideEnding(); }
+    if (this.io.dayEnd) await this.io.dayEnd(e, this);
+  }
+  weatherFor(day) {
+    const D = this.D; if (D.weather[day]) return D.weather[day];
+    const winter = day >= 19; const r = this.rnd();
+    if (winter) return r < 0.18 ? '雪' : r < 0.3 ? '雨' : r < 0.4 ? '風' : '晴';
+    return r < 0.22 ? '雨' : r < 0.32 ? '風' : '晴';
+  }
+  composeDiary() {
+    const S = this.S, D = this.D;
+    const lines = S.today.slice(0, 3);
+    if (lines.length < 2) {
+      const pool = D.diary_pool.filter(x => (!x.wx || x.wx === S.wx) && this.cond(x.c) && !(S.cyc['Y:' + x.t] > 0 && D.diary_pool.length > 30));
+      const x = this.pick(pool.length ? pool : D.diary_pool); S.cyc['Y:' + x.t] = (S.cyc['Y:' + x.t] || 0) + 1; lines.push(this.sub(x.t));
+    }
+    let tail = '';
+    if (S.wx === '雨' || S.courage % 4 === 3 || this.rnd() < 0.18) tail = this.sub(this.pick(D.diary_tails));
+    return { d: S.day, wx: S.wx, lines, tail };
+  }
+  // ---------- endings (結局.md priority) ----------
+  full(c) { const ch = this.S.chars[c]; return c === 'joren' ? !!this.S.flags.vow_joren && ch.aff >= 40 : ch.stage >= 4; }
+  steady(c) { const ch = this.S.chars[c]; return c === 'joren' ? ch.aff >= 25 : ch.stage >= 3; }
+  decideEnding() {
+    const S = this.S, D = this.D, F = S.flags;
+    const vis = Object.keys(D.chars).filter(c => this.visible(c) && S.chars[c].met);
+    const fulls = vis.filter(c => this.full(c));
+    const pairOk = (arr) => { for (let i = 0; i < arr.length; i++) for (let j = i + 1; j < arr.length; j++) if (this.H.pair(arr[i], arr[j]) < 20) return false; return true; };
+    const pairSum = (arr) => { let s = 0; for (let i = 0; i < arr.length; i++) for (let j = i + 1; j < arr.length; j++) s += this.H.pair(arr[i], arr[j]); return s; };
+    let id = null;
+    // 1 forced bad endings
+    for (const b of D.endings.filter(e => e.kind === 'bad' && e.flag)) if (F[b.flag]) { id = b.id; break; }
+    // 2 cass
+    if (!id && F.cass_unlocked && this.full('cass') && F.cass_route_ok) id = 'solo_cass';
+    // 3 harem
+    if (!id && PUBLIC.every(c => this.full(c)) && F.public_conflict_resolved && F.cut_power_sealed) id = 'harem';
+    // 4/5 combos: choose the largest satisfied with highest pair sum
+    if (!id) {
+      const combos = D.endings.filter(e => e.kind === 'combo' || e.kind === 'core');
+      let best = null, bs = -1;
+      for (const e of combos) {
+        if (!e.members.every(c => fulls.includes(c))) continue;
+        if (!pairOk(e.members)) continue;
+        if (e.kind === 'core' && SEVENTH.filter(c => !e.members.includes(c)).some(c => this.steady(c))) continue;
+        if (e.need && !this.cond(e.need)) continue;
+        const sc = e.members.length * 1000 + pairSum(e.members) + this.rosterBonus(e.members);
+        if (sc > bs) { bs = sc; best = e; }
+      }
+      if (best) id = best.id;
+    }
+    // 6 solo (only one full, others below steady)
+    if (!id && fulls.length >= 1) {
+      const cand = fulls.filter(c => vis.filter(o => o !== c).every(o => !this.steady(o) || F['parted_' + o]));
+      if (cand.length) id = 'solo_' + cand.sort((a, b) => S.chars[b].aff - S.chars[a].aff)[0];
+    }
+    // 8 bittersweet: someone steady but not full → that person's bittersweet; else lonely register
+    if (!id) {
+      const st = vis.filter(c => this.steady(c)).sort((a, b) => S.chars[b].aff - S.chars[a].aff);
+      if (st.length) id = 'bitter_' + st[0];
+    }
+    if (!id) id = 'bad_noname';
+    if (!D.endings.find(e => e.id === id)) id = 'bad_noname';
+    S.ending = id; S.phase = 'end';
+    this.P.endings[id] = 1;
+    const e = D.endings.find(x => x.id === id);
+    if (e && e.scene) this.push(e.scene);
+    return id;
+  }
+  rosterBonus(members) { let b = 0; members.forEach(m => { if (this.S.flags['roster_' + m]) b += 10; }); return b; }
+}
+const QZ = { Game, SLOTS, WEEK, PUBLIC, SEVENTH, HIDDEN, LAST_DAY };
+if (typeof module !== 'undefined' && module.exports) module.exports = QZ; else root.QZ = QZ;
+})(typeof window !== 'undefined' ? window : globalThis);

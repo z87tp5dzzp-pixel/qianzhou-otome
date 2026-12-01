@@ -1,0 +1,84 @@
+<!DOCTYPE html>
+<html lang="zh-Hant-TW">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<title>淺晝</title>
+<meta name="theme-color" content="#1d2230">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="淺晝">
+<link rel="apple-touch-icon" href="icons/icon-180.png">
+<link rel="icon" href="icons/icon-192.png">
+<link rel="manifest" href="manifest.json">
+<link rel="stylesheet" href="style.css?v=202612011615">
+</head>
+<body>
+<div id="frame">
+<div id="game">
+  <div id="stage">
+    <div id="bg" class="bg"></div>
+    <div id="sprites"></div>
+    <div id="cg" class="hidden"></div>
+    <div id="weather"></div>
+  </div>
+  <div id="hud" class="hidden">
+    <div id="datechip"></div>
+    <button id="btn-menu" class="hbtn">選單</button>
+    <button id="btn-mail" class="hbtn">信箱<i id="mailbadge"></i></button>
+  </div>
+  <div id="window" class="hidden">
+    <div id="namebox"><span id="who"></span></div>
+    <div id="text"></div>
+    <div id="ctc">◆</div>
+  </div>
+  <div id="quick" class="hidden">
+    <button data-q="log">回顧</button><button data-q="auto">自動</button><button data-q="skip">快進</button><button data-q="save">存檔</button><button data-q="menu">選單</button>
+  </div>
+  <div id="choices" class="hidden"><div id="cprompt"></div><div id="clist"></div></div>
+  <div id="hubpanel" class="hidden"></div>
+  <div id="titlecard" class="hidden"><div class="tc-in"></div></div>
+  <div id="diarycard" class="hidden"></div>
+
+  <div id="mainmenu">
+    <div class="mm-sky"></div><div class="mm-sun"></div><div class="mm-hair"></div>
+    <div class="mm-logo"><div class="l1">QIAN ZHOU</div><div class="l2">淺　晝</div><div class="l3">— 白日並非完全明亮 —</div></div>
+    <div class="mm-nav" id="mm-nav">
+      <button data-m="new">開始新的學年</button>
+      <button data-m="cont" id="mm-cont">繼續</button>
+      <button data-m="load">讀取存檔</button>
+      <button data-m="gallery">圖鑑</button>
+      <button data-m="settings">設定</button>
+      <button data-m="credits">製作人員</button>
+    </div>
+    <div class="mm-ver" id="mm-ver"></div>
+    <div class="mm-tap" id="mm-tap">輕觸畫面開始・音樂很輕</div>
+  </div>
+
+  <div id="namein" class="hidden">
+    <div class="ni-box">
+      <div class="ni-t">她的名字</div>
+      <label>名字 <input id="ni-name" maxlength="8" value="亞思"></label>
+      <label>暱稱 <input id="ni-nick" maxlength="8" value="亞希"></label>
+      <div class="ni-note">邊境暮井鎮，二十一歲。這一年，她會在帝都的學院裡度過。</div>
+      <div class="ni-btns"><button id="ni-ok">就這樣</button><button id="ni-back">返回</button></div>
+    </div>
+  </div>
+
+  <div id="gmenu" class="hidden">
+    <div class="gm-nav" id="gm-nav"></div>
+    <div class="gm-content" id="gm-content"></div>
+    <button class="gm-return" id="gm-return">返回</button>
+  </div>
+  <div id="modal" class="hidden"><div class="md-box"><div class="md-msg" id="md-msg"></div><div class="md-btns" id="md-btns"></div></div></div>
+  <div id="notify"></div>
+  <div id="boot">淺晝<small>載入中……</small></div>
+</div>
+<div id="rotate">將手機橫放，會更好讀</div>
+</div>
+<script>window.QZ_VER="202612011615";</script>
+<script src="js/engine.js?v=202612011615"></script>
+<script src="js/ui.js?v=202612011615"></script>
+</body>
+</html>

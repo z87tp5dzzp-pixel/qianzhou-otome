@@ -1,0 +1,439 @@
+/* 《淺晝》UI — DOM, audio, saves. Storage namespace: localStorage "qz1_" (separate from other games on this site). */
+(function () {
+'use strict';
+const { Game, SLOTS, WEEK, PUBLIC, HIDDEN } = window.QZ;
+const NS = 'qz1_';
+const $ = s => document.querySelector(s);
+const el = (tag, cls, html) => { const e = document.createElement(tag); if (cls) e.className = cls; if (html != null) e.innerHTML = html; return e; };
+const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+const Store = {
+  get(k) { try { const v = localStorage.getItem(NS + k); return v ? JSON.parse(v) : null; } catch (e) { return null; } },
+  set(k, v) { try { localStorage.setItem(NS + k, JSON.stringify(v)); return true; } catch (e) { notify('存檔空間不足，請先匯出或刪除舊檔。'); return false; } },
+  del(k) { try { localStorage.removeItem(NS + k); } catch (e) {} },
+  keys() { const out = []; for (let i = 0; i < localStorage.length; i++) { const k = localStorage.key(i); if (k && k.startsWith(NS)) out.push(k.slice(NS.length)); } return out; }
+};
+let DATA = null, ASSETS = { bg: {}, ch: {}, cg: {} };
+const settings = Object.assign({ bgm: 0.35, mute: false, speed: 34, auto: 1.6 }, Store.get('settings') || {});
+const persist = Object.assign({ endings: {}, cgs: {}, quotes: {}, seenScenes: {} }, Store.get('persist') || {});
+const saveSettings = () => Store.set('settings', settings);
+const savePersist = () => Store.set('persist', persist);
+// ---------------- layout: fixed 1280×720 stage, scaled + letterboxed ----------------
+function fit() {
+  const g = $('#game'), W = window.innerWidth, H = window.innerHeight;
+  const s = Math.min(W / 1280, H / 720);
+  g.style.transform = `translate(${((W - 1280 * s) / 2).toFixed(2)}px, ${((H - 720 * s) / 2).toFixed(2)}px) scale(${s.toFixed(5)})`;
+  $('#frame').classList.toggle('portrait', H > W);
+}
+// ---------------- audio (Web Audio gain; iOS ignores element.volume) ----------------
+const Snd = {
+  ctx: null, els: [], gains: [], i: 0, url: null, unlocked: false, pending: null,
+  unlock() {
+    if (this.unlocked) { if (this.ctx && this.ctx.state === 'suspended') this.ctx.resume(); return; }
+    this.unlocked = true;
+    const AC = window.AudioContext || window.webkitAudioContext;
+    try { this.ctx = AC ? new AC() : null; } catch (e) { this.ctx = null; }
+    for (let k = 0; k < 2; k++) {
+      const a = new Audio(); a.loop = true; a.preload = 'auto'; a.playsInline = true; a.crossOrigin = 'anonymous';
+      this.els.push(a);
+      if (this.ctx) { try { const src = this.ctx.createMediaElementSource(a); const g = this.ctx.createGain(); g.gain.value = 0; src.connect(g).connect(this.ctx.destination); this.gains.push(g); } catch (e) { this.gains.push(null); } }
+      else { a.volume = 0; this.gains.push(null); }
+    }
+    if (this.ctx && this.ctx.state === 'suspended') this.ctx.resume();
+    $('#mm-tap').style.display = 'none';
+    const p = this.pending; this.pending = null; if (p) this.play(p);
+  },
+  level() { return settings.mute ? 0 : Math.max(0, Math.min(1, settings.bgm)); },
+  ramp(idx, to, sec) {
+    const g = this.gains[idx], a = this.els[idx];
+    if (g && this.ctx) { const t = this.ctx.currentTime; g.gain.cancelScheduledValues(t); g.gain.setValueAtTime(g.gain.value, t); g.gain.linearRampToValueAtTime(to, t + sec); }
+    else if (a) { a.volume = Math.max(0, Math.min(1, to)); }
+  },
+  play(name) {
+    if (!name) return;
+    if (!this.unlocked) { this.pending = name; return; }
+    const url = 'audio/' + name + '.mp3';
+    if (this.url === url) { this.ramp(this.i, this.level(), 1); return; }
+    const old = this.i, oldEl = this.els[old];
+    this.ramp(old, 0, 2.2); setTimeout(() => { if (this.i !== old) { try { oldEl.pause(); } catch (e) {} } }, 2400);
+    this.i = 1 - old; this.url = url;
+    const a = this.els[this.i]; a.src = url; a.currentTime = 0;
+    const pr = a.play(); if (pr && pr.catch) pr.catch(() => {});
+    this.ramp(this.i, 0, 0.01); setTimeout(() => this.ramp(this.i, this.level(), 2.5), 60);
+  },
+  apply() { if (this.unlocked) this.ramp(this.i, this.level(), 0.4); }
+};
+// ---------------- placeholders (formal art pending style approval) ----------------
+const BGPAL = {
+  hall: ['#c9c2b4', '#8d8a86', '#4b4d58'], arena: ['#d8c7a2', '#a38e6c', '#5b5048'], under: ['#56535a', '#34333b', '#1c1c22'], green: ['#cfe0c6', '#86a78a', '#3f5a4b'],
+  lib: ['#b8a487', '#7c6a55', '#3a3029'], mess: ['#e1cfae', '#a98f6a', '#5c4a3a'], dorm: ['#cbbfae', '#8a7f74', '#3c3a40'], barr: ['#a59a8a', '#6b645c', '#33302e'],
+  first: ['#d9dbe2', '#9aa0b0', '#4e5466'], clinic: ['#eef0f2', '#c3c9cf', '#7d8792'], star: ['#3b4a6b', '#1f2a44', '#0e1424'], mist: ['#9aa6b4', '#5c6878', '#262d3a'],
+  well: ['#a9b49a', '#6d7663', '#33382f'], dock: ['#c7b39a', '#7f735f', '#3a3a3e'], tower: ['#d6d4cf', '#9b9a96', '#4a4a52'], archive: ['#b9ac93', '#7a6e5a', '#3a342c'],
+  chapel: ['#9fb0d0', '#6b6a94', '#2e2c48'], bridge: ['#c4d2de', '#7f93a6', '#2c3846'], stable: ['#c3a780', '#86694a', '#3e3024'], bath: ['#d8d6d0', '#9fa3a6', '#565d66'],
+  memo: ['#d3cfc6', '#9a958c', '#4d4a46'], room: ['#d4c7b4', '#8f8476', '#3a3640'], mujing: ['#5a5a6a', '#2c2c3a', '#111118'], capital: ['#cfc7b8', '#8d8a90', '#3e4252'],
+  road: ['#33384a', '#1c2030', '#0a0c14'], cart: ['#6a6058', '#3c3632', '#1e1a18'], lantern: ['#e8b878', '#9a6a5a', '#2c2238'], hub: ['#cdd3db', '#8e9aaa', '#3d4658'], black: ['#111', '#0a0a0a', '#000']
+};
+const BGNAME = { room: '宿舍房間', mujing: '暮井', capital: '帝都阿爾特', road: '夜路', cart: '馬車', lantern: '入學燈會', hub: '緘律學院', black: '' };
+function slotTint() { const s = engine && engine.S; if (!s) return ''; return s.slot === 2 ? 'linear-gradient(180deg, rgba(10,14,32,.55), rgba(10,14,32,.35)),' : s.slot === 1 ? 'linear-gradient(180deg, rgba(255,200,140,.10), rgba(255,180,120,.06)),' : ''; }
+function setBg(id) {
+  const b = $('#bg');
+  const real = ASSETS.bg[id];
+  b.innerHTML = '';
+  if (real) { b.style.background = `url(img/bg/${id}.webp) center/cover`; return; }
+  const p = BGPAL[id] || BGPAL.hub;
+  const night = engine && engine.S && engine.S.slot === 2 && !['star', 'road', 'mujing', 'black', 'under'].includes(id);
+  b.style.background = `${night ? 'linear-gradient(180deg, rgba(8,12,30,.62), rgba(8,12,30,.45)),' : slotTint()} radial-gradient(ellipse at 30% 20%, ${p[0]}, transparent 60%), linear-gradient(180deg, ${p[0]} 0%, ${p[1]} 55%, ${p[2]} 100%)`;
+  const nm = (DATA.locs[id] && DATA.locs[id].n) || BGNAME[id] || '';
+  if (nm) b.appendChild(el('div', 'ph-name', esc(nm)));
+  // soft architectural hints: vertical light bars
+  const art = el('div', 'ph-art'); art.style.background = 'repeating-linear-gradient(90deg, transparent 0 140px, rgba(255,255,255,.035) 140px 146px)'; b.appendChild(art);
+}
+function silSVG(color) {
+  return `<svg viewBox="0 0 360 640" width="360" height="640" xmlns="http://www.w3.org/2000/svg"><defs><linearGradient id="g" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${color}" stop-opacity=".0"/><stop offset=".25" stop-color="${color}" stop-opacity=".55"/><stop offset="1" stop-color="${color}" stop-opacity=".85"/></linearGradient></defs><ellipse cx="180" cy="150" rx="62" ry="74" fill="url(#g)"/><path d="M60 640 C60 420 100 300 180 290 C260 300 300 420 300 640 Z" fill="url(#g)"/></svg>`;
+}
+function renderSprites(list, g) {
+  const box = $('#sprites'); box.innerHTML = '';
+  const n = list.length; const pos = n === 1 ? [460] : n === 2 ? [250, 670] : [110, 460, 810];
+  list.forEach(([c, pose], i) => {
+    const d = DATA.chars[c]; if (!d) return;
+    const s = el('div', 'spr'); s.style.left = pos[i] + 'px';
+    const key = c + (pose ? '_' + pose : '');
+    if (ASSETS.ch[key] || ASSETS.ch[c]) s.innerHTML = `<img src="img/ch/${ASSETS.ch[key] ? key : c}.webp" alt="">`;
+    else s.innerHTML = `<div class="sil">${silSVG(d.color)}</div><div class="nm">${esc(g ? g.charName(c) : d.n)}</div>`;
+    box.appendChild(s);
+  });
+}
+function setWeather(wx) { const w = $('#weather'); w.className = wx === '雨' ? 'rain' : wx === '雪' ? 'snow' : wx === '風' ? 'wind' : ''; }
+// ---------------- notify / modal ----------------
+function notify(t) { const n = $('#notify'); const d = el('div', '', esc(t)); n.appendChild(d); setTimeout(() => d.remove(), 2600); while (n.children.length > 3) n.firstChild.remove(); }
+function modal(msg, btns) {
+  return new Promise(res => {
+    $('#md-msg').textContent = msg; const b = $('#md-btns'); b.innerHTML = '';
+    btns.forEach((t, i) => { const x = el('button', '', esc(t)); x.onclick = e => { e.stopPropagation(); $('#modal').classList.add('hidden'); res(i); }; b.appendChild(x); });
+    $('#modal').classList.remove('hidden');
+  });
+}
+// ---------------- game io ----------------
+let engine = null, token = 0;
+const T = { mode: '', auto: false, skip: false, log: [], snapFn: null, hubSnap: null };
+const dead = () => new Promise(() => {});
+function show(id, on) { $(id).classList.toggle('hidden', !on); }
+function clockText() { const S = engine.S; const wk = (S.day - 4 + 700) % 7; const f = engine.festival(); return `第${S.day}日・週${WEEK[wk]}・${SLOTS[S.slot]}<em>${S.wx}${f ? '・' + f.n : ''}${engine.examWeek() ? '・考核週' : ''}</em>`; }
+function updHud() { if (!engine) return; $('#datechip').innerHTML = clockText(); $('#mailbadge').classList.toggle('on', engine.S.letters.some(l => !l.read)); setWeather(engine.S.wx); }
+function waitTap(target) {
+  return new Promise(res => {
+    const h = e => { if (e.target.closest('#quick,#hud,#gmenu,#modal,button')) return; e.preventDefault && e.preventDefault(); document.removeEventListener('pointerup', h, true); res(); };
+    setTimeout(() => document.addEventListener('pointerup', h, true), 30);
+  });
+}
+function makeIO(my) {
+  const alive = () => my === token;
+  return {
+    error(m) { console.warn(m); },
+    notify(t) { if (alive()) notify(t); },
+    async say(line, snapFn) {
+      if (!alive()) return dead();
+      T.snapFn = snapFn; T.hubSnap = null;
+      show('#window', true); show('#quick', true); show('#hubpanel', false); show('#hud', true); updHud();
+      const nb = $('#namebox'); $('#who').textContent = line.who || ''; nb.classList.toggle('empty', !line.who);
+      const tx = $('#text'); tx.classList.toggle('inner', line.kind === 'i');
+      T.log.push(line); if (T.log.length > 150) T.log.shift();
+      const full = line.text; tx.textContent = '';
+      if (T.skip) { tx.textContent = full; await sleep(40); if (!alive()) return dead(); return; }
+      let done = false, i = 0;
+      const skipTap = e => { if (e.target.closest('#quick,#hud,#gmenu,#modal,button')) return; done = true; };
+      document.addEventListener('pointerdown', skipTap, true);
+      const spd = Math.max(5, 70 - settings.speed);
+      while (!done && i < full.length) { i++; tx.textContent = full.slice(0, i); await sleep(spd); }
+      document.removeEventListener('pointerdown', skipTap, true);
+      tx.textContent = full;
+      if (!alive()) return dead();
+      if (T.auto) { await Promise.race([sleep(600 + full.length * 55 * settings.auto), waitTap()]); }
+      else await waitTap();
+      if (!alive()) return dead();
+    },
+    choiceSnap(s) { T.lastChoice = s; },
+    async choose(prompt, opts) {
+      if (!alive()) return dead();
+      T.skip = false; setQuick();
+      T.snapFn = () => T.lastChoice;
+      return new Promise(res => {
+        $('#cprompt').textContent = prompt || ''; const l = $('#clist'); l.innerHTML = '';
+        opts.forEach((o, k) => { const b = el('button', '', (o.lie ? '<span class="lie">小謊</span>' : '') + esc(o.t)); b.onclick = e => { e.stopPropagation(); Snd.unlock(); show('#choices', false); res(k); }; l.appendChild(b); });
+        show('#choices', true);
+      });
+    },
+    async bg(id) { if (!alive()) return dead(); setBg(id); await sleep(T.skip ? 0 : 200); },
+    bgm(n) { if (alive()) Snd.play(n); },
+    show(list, g) { if (alive()) renderSprites(list, g); },
+    async cg(id, cap) {
+      if (!alive()) return dead();
+      const c = $('#cg');
+      if (id === 'none') { c.classList.add('hidden'); c.innerHTML = ''; return; }
+      c.innerHTML = ASSETS.cg[id] ? `<img src="img/cg/${id}.webp" style="width:100%;height:100%;object-fit:cover">` : `<div class="cgph"><b>CG・${esc(id)}</b><div>${esc(cap || '')}</div><b style="font-size:16px;margin-top:20px">（正式畫風確定後補上）</b></div>`;
+      c.classList.remove('hidden'); savePersist();
+    },
+    async title(t) {
+      if (!alive()) return dead();
+      const parts = t.split('｜'); $('#titlecard .tc-in').innerHTML = parts.length > 1 ? `<small>${esc(parts[0])}</small>${esc(parts[1])}` : esc(t);
+      show('#window', false); show('#quick', false); show('#titlecard', true); await sleep(900); await waitTap(); show('#titlecard', false);
+      if (!alive()) return dead();
+    },
+    clock(g) { if (alive()) updHud(); },
+    async fx(n) { if (!alive()) return dead(); if (n === 'black') { setBg('black'); } await sleep(300); },
+    async wait(ms) { await sleep(T.skip ? 0 : ms); },
+    autosave(g) {
+      if (!alive()) return;
+      for (let i = 3; i > 1; i--) { const r = Store.get('auto' + (i - 1)); if (r) Store.set('auto' + i, r); }
+      saveTo('auto1', g.snapshot());
+    },
+    async hub(spec, g) { if (!alive()) return dead(); return hubUI(spec, g, alive); },
+    async dayEnd(e, g) {
+      if (!alive()) return dead();
+      T.skip = false; setQuick();
+      const d = $('#diarycard'); show('#window', false); show('#quick', false); show('#hubpanel', false);
+      d.innerHTML = `<div class="dc-page"><h3>第${e.d}日・${esc(e.wx)}・日記</h3>${e.lines.map(x => `<p>${esc(x)}</p>`).join('')}${e.tail ? `<p class="tail">${esc(e.tail)}</p>` : ''}<div class="tap">輕觸繼續</div></div>`;
+      show('#diarycard', true); await sleep(700); await waitTap(); show('#diarycard', false); savePersist();
+      if (!alive()) return dead();
+      updHud();
+    },
+    async finished(id) {
+      if (!alive()) return dead();
+      const e = DATA.endings.find(x => x.id === id);
+      savePersist();
+      $('#titlecard .tc-in').innerHTML = `<small>結局</small>${esc(e ? e.title : id)}<small style="margin-top:30px">（目前為第一版：第二章以後的正式劇情製作中）</small>`;
+      show('#window', false); show('#quick', false); show('#hud', false); show('#titlecard', true); await sleep(1200); await waitTap(); show('#titlecard', false);
+      toTitle();
+    }
+  };
+}
+// ---------------- hub (free action) ----------------
+function hubUI(spec, g, alive) {
+  T.skip = false; setQuick();
+  T.hubSnap = g.snapshot(); T.snapFn = () => T.hubSnap;
+  show('#window', false); show('#quick', false); show('#hud', true); updHud();
+  setBg('hub'); renderSprites([], g);
+  Snd.play(g.S.wx === '雨' ? 'memory' : spec.fest && spec.fest.n === '入學燈會' && g.S.slot === 2 ? 'lantern' : ['morning', 'afternoon', 'evening'][g.S.slot]);
+  const P = $('#hubpanel'); show('#hubpanel', true);
+  return new Promise(res => {
+    const done = a => { show('#hubpanel', false); res(a); };
+    const head = (t, sub) => `<div class="hub-h">${esc(t)}${sub ? `<small>${esc(sub)}</small>` : ''}</div>`;
+    const back = (fn) => { const b = el('button', 'hub-back', '返回'); b.onclick = e => { e.stopPropagation(); fn(); }; return b; };
+    function root() {
+      const hint = spec.load >= 70 ? '指尖冷得不像話。今天也許該早點休息。' : spec.load >= 40 ? '有點累，可是還撐得住。' : '';
+      P.innerHTML = head(`${SLOTS[spec.slot]}要做什麼？`, hint);
+      const grid = el('div', 'hub-grid acts');
+      spec.acts.forEach(a => {
+        const b = el('button', 'hcard' + (a.k === 'date' ? ' hl' : ''), `<b>${esc(a.label)}</b><span>${esc(a.sub || '')}</span>`);
+        b.onclick = e => { e.stopPropagation(); Snd.unlock();
+          if (a.k === 'wander') return locs(l => nightAsk(l));
+          if (a.k === 'find') return people(spec.findable, '去找誰？', c => locs(l => done({ k: 'find', c, loc: l }), `妳覺得 ${g.charName(c)} 會在哪裡？`));
+          if (a.k === 'guide') { if (spec.load >= 70) { notify('手太冷了，今天疏導不了。'); return; } return people(spec.guideable, '和誰一起練習？', c => done({ k: 'guide', c })); }
+          done({ k: a.k });
+        };
+        grid.appendChild(b);
+      });
+      P.appendChild(grid);
+    }
+    function locs(cb, title) {
+      P.innerHTML = head(title || '去哪裡？', '地點不會告訴妳誰在那裡');
+      const grid = el('div', 'hub-grid');
+      spec.locs.forEach(L => { const b = el('button', 'hcard' + (L.closed ? ' dim' : ''), `<b>${esc(L.n)}</b><span>${esc(L.mood)}</span>`); b.onclick = e => { e.stopPropagation(); cb(L.id); }; grid.appendChild(b); });
+      P.appendChild(grid); P.appendChild(back(root));
+    }
+    function people(list, title, cb) {
+      P.innerHTML = head(title);
+      const grid = el('div', 'hub-grid');
+      if (!list.length) P.appendChild(el('div', 'hub-note', '還沒有可以這樣做的人。'));
+      list.forEach(c => { const d = DATA.chars[c]; const b = el('button', 'hcard', `<b>${esc(g.charName(c))}</b><span>${esc(g.S.flags[d.alias ? d.alias.flag : 'x'] || !d.alias ? d.role : '？')}</span>`); b.onclick = e => { e.stopPropagation(); cb(c); }; grid.appendChild(b); });
+      P.appendChild(grid); P.appendChild(back(root));
+    }
+    function nightAsk(loc) {
+      if (!g.needsCompanionAsk(loc)) return done({ k: 'wander', loc });
+      const comps = g.companions();
+      P.innerHTML = head('夜路', '天黑了。要一個人走，還是找人陪？');
+      const grid = el('div', 'hub-grid');
+      const solo = el('button', 'hcard', '<b>一個人走</b><span>數著自己的腳步。也許會遇到什麼——好的或不好的。</span>'); solo.onclick = e => { e.stopPropagation(); done({ k: 'wander', loc }); }; grid.appendChild(solo);
+      comps.forEach(c => { const b = el('button', 'hcard', `<b>請${esc(g.charName(c))}陪</b><span>兩個人的腳步聲。……可能會被誰看見。</span>`); b.onclick = e => { e.stopPropagation(); done({ k: 'wander', loc, comp: c }); }; grid.appendChild(b); });
+      P.appendChild(grid); P.appendChild(back(root));
+    }
+    root();
+  });
+}
+// ---------------- saves ----------------
+function meta(snap) { const S = snap; const where = S.display && S.display.bg && DATA.locs[S.display.bg] ? DATA.locs[S.display.bg].n : ''; return { day: S.day, slot: S.slot, ch: S.chapter, ts: Date.now(), where, name: S.name }; }
+function saveTo(key, snap) { if (!snap) return false; return Store.set(key, { meta: meta(snap), snap }); }
+function currentSnap() { if (!engine) return null; if (T.snapFn) return T.snapFn(); return engine.snapshot(); }
+const CHN = ['序章', '第一章', '第二章', '第三章', '第四章', '終章'];
+function slotLabel(r) { if (!r) return '<b>（空）</b>'; const m = r.meta, d = new Date(m.ts); return `<b>${CHN[m.ch] || ''}・第${m.day}日 ${SLOTS[m.slot]}</b>${esc(m.where || '')}<br><span style="opacity:.6">${d.getMonth() + 1}/${d.getDate()} ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}</span>`; }
+function startFrom(snap) {
+  token++; const my = token;
+  engine = new Game(DATA, makeIO(my), persist); engine.restore(snap);
+  T.log = []; T.auto = false; T.skip = false; setQuick();
+  $('#mainmenu').classList.add('hidden'); show('#gmenu', false); show('#choices', false); show('#diarycard', false); show('#titlecard', false);
+  const S = engine.S; setBg(S.display.bg || 'hub'); renderSprites(S.display.show || [], engine); if (S.display.bgm) Snd.play(S.display.bgm); updHud(); show('#hud', true);
+  engine.run().catch(err => { console.error(err); notify('發生錯誤：' + err.message); });
+}
+function newGame(name, nick) {
+  token++; const my = token;
+  engine = new Game(DATA, makeIO(my), persist); engine.fresh(name, nick);
+  T.log = []; T.auto = false; T.skip = false; setQuick();
+  $('#mainmenu').classList.add('hidden'); show('#namein', false);
+  engine.run().catch(err => { console.error(err); notify('發生錯誤：' + err.message); });
+}
+function toTitle() {
+  token++; engine = null; T.snapFn = null;
+  ['#window', '#quick', '#hud', '#choices', '#hubpanel', '#gmenu', '#diarycard', '#titlecard', '#cg'].forEach(s => show(s, false));
+  $('#sprites').innerHTML = ''; setWeather('');
+  $('#mainmenu').classList.remove('hidden'); refreshTitle(); Snd.play('title');
+}
+function refreshTitle() { $('#mm-cont').disabled = !latestSave(); }
+function latestSave() { let best = null; for (const k of Store.keys()) { if (!/^(slot|auto|quick)/.test(k)) continue; const r = Store.get(k); if (r && r.meta && (!best || r.meta.ts > best.meta.ts)) best = r; } return best; }
+// ---------------- game menu ----------------
+const TABS = [['rel', '關係'], ['note', '手帳'], ['diary', '日記'], ['mail', '信箱'], ['quote', '語錄'], ['log', '回顧'], ['save', '存檔'], ['load', '讀檔'], ['gallery', '圖鑑'], ['settings', '設定'], ['data', '匯入匯出'], ['credits', '製作人員'], ['back', '回選上一個選項'], ['title', '回標題']];
+function openGM(tab, fromTitle) {
+  const nav = $('#gm-nav'); nav.innerHTML = '';
+  const tabs = fromTitle ? TABS.filter(t => ['load', 'gallery', 'settings', 'data', 'credits'].includes(t[0])) : TABS;
+  tabs.forEach(([k, n]) => { const b = el('button', '', n); b.dataset.k = k; b.onclick = e => { e.stopPropagation(); renderTab(k, fromTitle); }; nav.appendChild(b); });
+  show('#gmenu', true); renderTab(tab, fromTitle);
+}
+function feelText(c) {
+  const ch = engine.S.chars[c], f = DATA.feel[c]; if (!f) return '';
+  const a = ch.aff, band = a < 0 ? 0 : a <= 2 ? 1 : a <= 6 ? 2 : a <= 12 ? 3 : 4;
+  let t = f.bands[band];
+  if (ch.jeal >= 4 && f.jeal) t += ' ' + f.jeal;
+  if (ch.trust >= 3 && f.trust) t += ' ' + f.trust;
+  return engine.sub(t);
+}
+const STAGE = ['', '接觸過他的精神', '半結合', '穩契', '完全結合'];
+function renderTab(k, fromTitle) {
+  document.querySelectorAll('#gm-nav button').forEach(b => b.classList.toggle('on', b.dataset.k === k));
+  const C = $('#gm-content'); C.innerHTML = ''; C.scrollTop = 0;
+  const S = engine && engine.S;
+  if (k === 'rel') {
+    C.innerHTML = '<h2>關係</h2><div style="opacity:.6;font-size:20px;margin-bottom:8px">人心沒有刻度。這裡只寫她的感覺。</div>';
+    engine.metList().forEach(c => { const d = DATA.chars[c], ch = S.chars[c]; const q = [...S.quotes].reverse().find(x => x.c === c);
+      const named = !d.alias || S.flags[d.alias.flag];
+      C.insertAdjacentHTML('beforeend', `<div class="rel"><div class="sw" style="background:${d.color}"></div><div><b>${esc(engine.charName(c))}</b><small>${esc(named ? d.role : '名字還不知道')}${ch.stage ? '・' + STAGE[ch.stage] : ''}</small><p>${esc(feelText(c))}</p>${q ? `<p class="q">「${esc(q.t.replace(/^「|」$/g, ''))}」</p>` : ''}</div></div>`); });
+    if (!engine.metList().length) C.insertAdjacentHTML('beforeend', '<p>還沒有認識誰。</p>');
+  } else if (k === 'note') {
+    C.innerHTML = '<h2>手帳</h2><div style="opacity:.6;font-size:20px">傳聞與足跡。足跡只在當天或隔天有用。</div>';
+    [...S.notes].reverse().forEach(n => C.insertAdjacentHTML('beforeend', `<div class="note ${n.k === 'foot' ? 'foot' : ''}"><i>第${n.d}日${SLOTS[n.s] || ''}</i>${esc(n.t)}</div>`));
+    if (!S.notes.length) C.insertAdjacentHTML('beforeend', '<p>還是空白的。</p>');
+  } else if (k === 'diary') {
+    C.innerHTML = '<h2>日記</h2>';
+    [...S.diary].reverse().forEach(e => C.insertAdjacentHTML('beforeend', `<div class="letter"><div class="from">第${e.d}日・${esc(e.wx)}</div><div class="body">${e.lines.map(esc).join('\n')}${e.tail ? '\n<span style="color:#8a7a62">' + esc(e.tail) + '</span>' : ''}</div></div>`));
+    if (!S.diary.length) C.insertAdjacentHTML('beforeend', '<p>今晚會寫第一頁。</p>');
+  } else if (k === 'mail') {
+    C.innerHTML = '<h2>信箱</h2><div style="opacity:.6;font-size:20px;margin-bottom:10px">可以回，也可以不回。不回也是一種回答。</div>';
+    S.letters.map((l, i) => [l, i]).reverse().forEach(([it, idx]) => {
+      const L = DATA.letters.find(x => x.id === it.id); if (!L) return; it.read = 1;
+      const box = el('div', 'letter', `<div class="from">來自 ${esc(engine.charName(L.from))}・第${it.d}日</div><div class="body">${esc(engine.sub(L.text))}</div>`);
+      if (it.reply == null && L.replies && L.replies.length) L.replies.forEach((r, k2) => { const b = el('button', '', esc(r.t)); b.onclick = e => { e.stopPropagation(); engine.replyLetter(idx, k2); renderTab('mail'); }; box.appendChild(b); });
+      else if (it.reply != null) box.appendChild(el('div', 'rep', '妳回了：' + esc(L.replies[it.reply].t) + (L.replies[it.reply].r ? '\n——' + esc(engine.sub(L.replies[it.reply].r)) : '')));
+      C.appendChild(box);
+    });
+    if (!S.letters.length) C.insertAdjacentHTML('beforeend', '<p>還沒有人寫紙條給她。</p>');
+    updHud();
+  } else if (k === 'quote') {
+    C.innerHTML = '<h2>語錄</h2>';
+    S.quotes.forEach(q => C.insertAdjacentHTML('beforeend', `<div class="note"><i>${esc(engine.charName(q.c))}</i>${esc(q.t)}</div>`));
+    if (!S.quotes.length) C.insertAdjacentHTML('beforeend', '<p>還沒有記下誰說過的話。</p>');
+  } else if (k === 'log') {
+    C.innerHTML = '<h2>回顧</h2>';
+    T.log.slice(-80).forEach(l => C.insertAdjacentHTML('beforeend', `<div class="logline ${l.kind === 'i' ? 'i' : ''}">${l.who ? `<b>${esc(l.who)}</b>` : ''}${esc(l.text)}</div>`));
+    setTimeout(() => C.scrollTop = C.scrollHeight, 30);
+  } else if (k === 'save' || k === 'load') {
+    C.innerHTML = `<h2>${k === 'save' ? '存檔' : '讀檔'}</h2>`;
+    const grid = el('div', 'slots');
+    const keys = k === 'save' ? ['slot1', 'slot2', 'slot3', 'slot4', 'slot5', 'slot6', 'slot7', 'slot8', 'slot9'] : ['quick', 'auto1', 'auto2', 'auto3', 'slot1', 'slot2', 'slot3', 'slot4', 'slot5', 'slot6', 'slot7', 'slot8', 'slot9'];
+    keys.forEach(key => { const r = Store.get(key); const lab = key === 'quick' ? '快速' : key.startsWith('auto') ? '自動' + key.slice(4) : '存檔' + key.slice(4);
+      const b = el('button', 'slot', `<span style="opacity:.55">${lab}</span><br>${slotLabel(r)}`);
+      b.onclick = async e => { e.stopPropagation();
+        if (k === 'save') { if (r && (await modal('覆蓋這個存檔？', ['覆蓋', '取消'])) !== 0) return; if (saveTo(key, currentSnap())) notify('已存檔。'); renderTab('save'); }
+        else { if (!r) return; show('#gmenu', false); startFrom(r.snap); }
+      }; grid.appendChild(b); });
+    C.appendChild(grid);
+  } else if (k === 'gallery') {
+    C.innerHTML = '<h2>結局圖鑑</h2>';
+    const vis = e => e.members.every(m => !HIDDEN[m] || persist.endings['seen_' + m] || (S && engine.visible(m)));
+    const groups = [['solo', '單人'], ['bitter', '苦結局'], ['seventh', '第七哨隊組合'], ['cross', '跨陣營組合'], ['harem', '全員'], ['bad', '壞結局']];
+    groups.forEach(([gk, gn]) => {
+      const list = DATA.endings.filter(e => (e.kind === gk || e.group === gk) && !(gk === 'solo' && e.kind !== 'solo') && !(gk === 'bitter' && e.kind !== 'bitter') && vis(e));
+      const uniq = list.filter((e, i) => list.indexOf(e) === i);
+      if (!uniq.length) return;
+      const got = uniq.filter(e => persist.endings[e.id]).length;
+      C.insertAdjacentHTML('beforeend', `<h4>${gn}（${got}/${uniq.length}）</h4>`);
+      const g = el('div', 'gal'); uniq.forEach(e => g.appendChild(el('div', persist.endings[e.id] ? 'on' : 'off', persist.endings[e.id] ? esc(e.title) : '？？？'))); C.appendChild(g);
+    });
+    const cgs = Object.keys(persist.cgs); C.insertAdjacentHTML('beforeend', `<h4>CG（${cgs.length}）</h4><div style="opacity:.6;font-size:20px">正式畫風確認後，看過的場景會在這裡補上圖。</div>`);
+  } else if (k === 'settings') {
+    C.innerHTML = '<h2>設定</h2>';
+    const row = (lab, html) => { const r = el('div', 'set-row', `<span style="width:200px">${lab}</span>${html}`); C.appendChild(r); return r; };
+    const r1 = row('音樂音量', `<input type="range" min="0" max="100" value="${Math.round(settings.bgm * 100)}"><span id="volv">${Math.round(settings.bgm * 100)}</span>`);
+    r1.querySelector('input').oninput = e => { settings.bgm = e.target.value / 100; $('#volv').textContent = e.target.value; Snd.unlock(); Snd.apply(); saveSettings(); };
+    const r2 = row('靜音', `<button>${settings.mute ? '目前：靜音（點一下開聲音）' : '目前：有聲音（點一下靜音）'}</button>`);
+    r2.querySelector('button').onclick = e => { e.stopPropagation(); settings.mute = !settings.mute; Snd.apply(); saveSettings(); renderTab('settings', fromTitle); };
+    const r3 = row('文字速度', `<input type="range" min="0" max="65" value="${settings.speed}">`); r3.querySelector('input').oninput = e => { settings.speed = +e.target.value; saveSettings(); };
+    const r4 = row('自動播放間隔', `<input type="range" min="5" max="30" value="${Math.round(settings.auto * 10)}">`); r4.querySelector('input').oninput = e => { settings.auto = e.target.value / 10; saveSettings(); };
+    C.insertAdjacentHTML('beforeend', '<p style="opacity:.6;font-size:20px">音樂預設很輕（35%）。iPhone 的實體音量鍵也會一起影響。</p>');
+  } else if (k === 'data') {
+    C.innerHTML = '<h2>匯入／匯出存檔</h2><p style="font-size:21px;opacity:.75">換瀏覽器或換手機時用。按「匯出」後，把下面整段文字複製起來（存到備忘錄）；到新的地方按「匯入」，貼上即可。</p>';
+    const ta = el('textarea'); C.appendChild(ta);
+    const bx = el('div', '', ''); bx.style.marginTop = '12px';
+    const b1 = el('button', 'btn', '匯出'); b1.onclick = async e => { e.stopPropagation(); const all = {}; Store.keys().forEach(k2 => { all[k2] = Store.get(k2); }); ta.value = 'QZ1:' + btoa(unescape(encodeURIComponent(JSON.stringify(all)))); ta.select(); try { await navigator.clipboard.writeText(ta.value); notify('已複製到剪貼簿。'); } catch (er) { notify('請長按文字框全選後複製。'); } };
+    const b3 = el('button', 'btn', '下載檔案'); b3.onclick = e => { e.stopPropagation(); if (!ta.value) b1.onclick(e); const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([ta.value], { type: 'text/plain' })); a.download = 'qianzhou-save.txt'; a.click(); };
+    const b2 = el('button', 'btn', '匯入'); b2.onclick = async e => { e.stopPropagation(); try { const s = ta.value.trim().replace(/^QZ1:/, ''); const all = JSON.parse(decodeURIComponent(escape(atob(s)))); if ((await modal('匯入會覆蓋目前同名的存檔，確定嗎？', ['匯入', '取消'])) !== 0) return; Object.entries(all).forEach(([k2, v]) => Store.set(k2, v)); Object.assign(persist, Store.get('persist') || {}); notify('匯入完成。'); refreshTitle(); } catch (er) { notify('看不懂這段文字，請確認是完整複製的。'); } };
+    bx.append(b1, b3, b2); C.appendChild(bx);
+  } else if (k === 'credits') {
+    C.innerHTML = `<h2>製作人員</h2><pre style="white-space:pre-wrap;font-family:inherit;font-size:21px;line-height:1.7">${esc(CREDITS)}</pre>`;
+  } else if (k === 'back') {
+    if (!T.lastChoice) { notify('還沒有可以回去的選項。'); return; }
+    modal('回到上一個選項？', ['回去', '取消']).then(i => { if (i === 0) { show('#gmenu', false); startFrom(T.lastChoice); } });
+  } else if (k === 'title') {
+    modal('回到標題畫面？沒存的進度會留在自動存檔裡。', ['回標題', '取消']).then(i => { if (i === 0) toTitle(); });
+  }
+}
+let CREDITS = '';
+// ---------------- quick bar ----------------
+function setQuick() { document.querySelectorAll('#quick button').forEach(b => b.classList.toggle('on', (b.dataset.q === 'auto' && T.auto) || (b.dataset.q === 'skip' && T.skip))); }
+function quickAct(q) {
+  if (q === 'auto') { T.auto = !T.auto; T.skip = false; }
+  else if (q === 'skip') { T.skip = !T.skip; T.auto = false; }
+  else if (q === 'save') { if (saveTo('quick', currentSnap())) notify('已快速存檔。'); }
+  else if (q === 'log') openGM('log');
+  else if (q === 'menu') openGM('rel');
+  setQuick();
+}
+// ---------------- boot ----------------
+async function boot() {
+  fit(); addEventListener('resize', fit); addEventListener('orientationchange', () => setTimeout(fit, 300));
+  document.addEventListener('touchstart', () => Snd.unlock(), { passive: true });
+  document.addEventListener('pointerdown', () => Snd.unlock());
+  const v = window.QZ_VER || '';
+  const [d, a, cr] = await Promise.all([
+    fetch('data/story.json?v=' + v).then(r => r.json()),
+    fetch('data/assets.json?v=' + v).then(r => r.ok ? r.json() : null).catch(() => null),
+    fetch('CREDITS.txt?v=' + v).then(r => r.ok ? r.text() : '').catch(() => '')
+  ]);
+  DATA = d; if (a) ASSETS = Object.assign(ASSETS, a); CREDITS = cr;
+  $('#mm-ver').textContent = '第一版 ' + (document.querySelector('link[rel=stylesheet]').href.split('v=')[1] || '');
+  document.querySelectorAll('#mm-nav button').forEach(b => b.onclick = e => { e.stopPropagation(); Snd.unlock(); const m = b.dataset.m;
+    if (m === 'new') { show('#namein', true); }
+    else if (m === 'cont') { const r = latestSave(); if (r) startFrom(r.snap); }
+    else openGM(m, true);
+  });
+  $('#ni-ok').onclick = e => { e.stopPropagation(); newGame($('#ni-name').value.trim() || '亞思', $('#ni-nick').value.trim() || '亞希'); };
+  $('#ni-back').onclick = e => { e.stopPropagation(); show('#namein', false); };
+  $('#gm-return').onclick = e => { e.stopPropagation(); show('#gmenu', false); if (!engine) refreshTitle(); };
+  $('#btn-menu').onclick = e => { e.stopPropagation(); openGM('rel'); };
+  $('#btn-mail').onclick = e => { e.stopPropagation(); openGM('mail'); };
+  document.querySelectorAll('#quick button').forEach(b => b.onclick = e => { e.stopPropagation(); quickAct(b.dataset.q); });
+  $('#mainmenu').addEventListener('pointerdown', () => { Snd.unlock(); Snd.play('title'); });
+  refreshTitle(); Snd.play('title');
+  $('#boot').remove();
+  if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('service-worker.js').catch(() => {});
+  window.__QZ = { get engine() { return engine; }, T, startFrom, newGame, Store };
+}
+boot().catch(e => { $('#boot').innerHTML = '載入失敗<small>' + esc(e.message) + '</small>'; });
+})();
