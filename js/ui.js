@@ -227,7 +227,7 @@ function hubUI(spec, g, alive) {
         const b = el('button', 'hcard' + (a.k === 'date' ? ' hl' : ''), `<b>${esc(a.label)}</b><span>${esc(a.sub || '')}</span>`);
         b.onclick = e => { e.stopPropagation(); Snd.unlock();
           if (a.k === 'wander') return locs(l => nightAsk(l));
-          if (a.k === 'find') return people(spec.findable, '去找誰？', c => locs(l => done({ k: 'find', c, loc: l }), `妳覺得 ${g.charName(c)} 會在哪裡？`));
+          if (a.k === 'find') return people(spec.findable, '去找誰？', c => locs(l => done({ k: 'find', c, loc: l }), `我覺得 ${g.charName(c)} 會在哪裡？`));
           if (a.k === 'guide') { if (spec.load >= 70) { notify('手太冷了，今天疏導不了。'); return; } return people(spec.guideable, '和誰一起練習？', c => done({ k: 'guide', c })); }
           done({ k: a.k });
         };
@@ -236,7 +236,7 @@ function hubUI(spec, g, alive) {
       P.appendChild(grid);
     }
     function locs(cb, title) {
-      P.innerHTML = head(title || '去哪裡？', '地點不會告訴妳誰在那裡');
+      P.innerHTML = head(title || '去哪裡？', '地點不會告訴我誰在那裡');
       const grid = el('div', 'hub-grid');
       spec.locs.forEach(L => { const b = el('button', 'hcard' + (L.closed ? ' dim' : ''), `<b>${esc(L.n)}</b><span>${esc(L.mood)}</span>`); b.onclick = e => { e.stopPropagation(); cb(L.id); }; grid.appendChild(b); });
       P.appendChild(grid); P.appendChild(back(root));
@@ -311,7 +311,7 @@ function renderTab(k, fromTitle) {
   const C = $('#gm-content'); C.innerHTML = ''; C.scrollTop = 0;
   const S = engine && engine.S;
   if (k === 'rel') {
-    C.innerHTML = '<h2>關係</h2><div style="opacity:.6;font-size:20px;margin-bottom:8px">人心沒有刻度。這裡只寫她的感覺。</div>';
+    C.innerHTML = '<h2>關係</h2><div style="opacity:.6;font-size:20px;margin-bottom:8px">人心沒有刻度。這裡只寫我的感覺。</div>';
     engine.metList().forEach(c => { const d = DATA.chars[c], ch = S.chars[c]; const q = [...S.quotes].reverse().find(x => x.c === c);
       const named = !d.alias || S.flags[d.alias.flag];
       C.insertAdjacentHTML('beforeend', `<div class="rel"><div class="sw" style="background:${d.color}"></div><div><b>${esc(engine.charName(c))}</b><small>${esc(named ? d.role : '名字還不知道')}${ch.stage ? '・' + STAGE[ch.stage] : ''}</small><p>${esc(feelText(c))}</p>${q ? `<p class="q">「${esc(q.t.replace(/^「|」$/g, ''))}」</p>` : ''}</div></div>`); });
@@ -330,10 +330,10 @@ function renderTab(k, fromTitle) {
       const L = DATA.letters.find(x => x.id === it.id); if (!L) return; it.read = 1;
       const box = el('div', 'letter', `<div class="from">來自 ${esc(engine.charName(L.from))}・第${it.d}日</div><div class="body">${esc(engine.sub(L.text))}</div>`);
       if (it.reply == null && L.replies && L.replies.length) L.replies.forEach((r, k2) => { const b = el('button', '', esc(r.t)); b.onclick = e => { e.stopPropagation(); engine.replyLetter(idx, k2); renderTab('mail'); }; box.appendChild(b); });
-      else if (it.reply != null) box.appendChild(el('div', 'rep', '妳回了：' + esc(L.replies[it.reply].t) + (L.replies[it.reply].r ? '\n——' + esc(engine.sub(L.replies[it.reply].r)) : '')));
+      else if (it.reply != null) box.appendChild(el('div', 'rep', '我回了：' + esc(L.replies[it.reply].t) + (L.replies[it.reply].r ? '\n——' + esc(engine.sub(L.replies[it.reply].r)) : '')));
       C.appendChild(box);
     });
-    if (!S.letters.length) C.insertAdjacentHTML('beforeend', '<p>還沒有人寫紙條給她。</p>');
+    if (!S.letters.length) C.insertAdjacentHTML('beforeend', '<p>還沒有人寫紙條給我。</p>');
     updHud();
   } else if (k === 'quote') {
     C.innerHTML = '<h2>語錄</h2>';

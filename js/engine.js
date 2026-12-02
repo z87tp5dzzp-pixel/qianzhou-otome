@@ -216,7 +216,7 @@ class Game {
     const findable = this.metList().filter(c => !D.chars[c].nofind || S.flags[D.chars[c].nofind]);
     if (findable.length) acts.push({ k: 'find', label: '去找人', sub: '猜他會在哪裡——可能撲空' });
     if (S.slot === 0 && wk < 5 && S.chapter >= 1) acts.push({ k: 'class', label: '上課', sub: '銀階講堂的課表' });
-    if (S.flags.guide_open && S.slot > 0) acts.push({ k: 'guide', label: '疏導練習', sub: '疏導室・和誰一起' + (S.load >= 70 ? '（妳的手太冷了）' : '') });
+    if (S.flags.guide_open && S.slot > 0) acts.push({ k: 'guide', label: '疏導練習', sub: '疏導室・和誰一起' + (S.load >= 70 ? '（我的手太冷了）' : '') });
     acts.push({ k: 'rest', label: '休息', sub: S.slot === 2 ? '早點回房，點一盞燈' : '回房躺一下' });
     const guideable = this.metList().filter(c => D.guide[c] && this.cond(D.guideCond && D.guideCond[c]));
     return { day: S.day, slot: S.slot, wx: S.wx, wk, acts, locs, findable, guideable, date, fest: this.festival(), exam: this.examWeek(), load: S.load };
@@ -364,7 +364,7 @@ class Game {
     const pool = D.rumors.filter(r => !S.notes.some(n => n.t === this.sub(r.t)) && this.cond(r.c) && (!r.who || S.chars[r.who].met));
     if (!pool.length) return false;
     const r = this.pick(pool);
-    this.pushTemp([['say', '', this.sub(r.scene || r.heard || ('有人在旁邊壓低聲音說話。你沒有刻意去聽，可是幾個字還是落進耳朵裡。')), ''], ['say', '', '「' + this.sub(r.t) + '」', '']]);
+    this.pushTemp([['say', '', this.sub(r.scene || r.heard || ('有人在旁邊壓低聲音說話。我沒有刻意去聽，可是幾個字還是落進耳朵裡。')), ''], ['say', '', '「' + this.sub(r.t) + '」', '']]);
     this.note(this.sub(r.t)); if (r.know) S.know[r.know] = S.know[r.know] || S.day;
     return true;
   }
