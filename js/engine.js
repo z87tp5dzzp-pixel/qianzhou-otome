@@ -222,7 +222,7 @@ class Game {
     if (findable.length) acts.push({ k: 'visit', label: '去見他', sub: '我想起一個說得通的地方，直接過去' });
     if (S.slot === 0 && wk < 5 && S.chapter >= 1) acts.push({ k: 'class', label: '上課', sub: '聽課，感知會慢慢長' });
     if (S.chapter >= 1) acts.push({ k: 'train', label: '嚮導練習', sub: '練感知和疏導。有時會碰上需要幫忙的人' });
-    if (S.flags.guide_open && S.slot > 0) acts.push({ k: 'guide', label: '替誰疏導', sub: '疏導室・和誰一起' + (S.load >= 70 ? '（我的手太冷了）' : '') });
+    if (S.flags.guide_open && S.slot > 0) acts.push({ k: 'guide', label: '替誰疏導', sub: '疏導室・和誰一起' + (S.load >= 70 ? '。我的手太冷了' : '') });
     acts.push({ k: 'rest', label: '休息', sub: S.slot === 2 ? '早點回房，點一盞燈' : '回房躺一下' });
     const guideable = this.metList().filter(c => D.guide[c] && this.cond(D.guideCond && D.guideCond[c]));
     return { day: S.day, slot: S.slot, wx: S.wx, wk, acts, locs, findable, guideable, date, fest: fest, exam: this.examWeek(), load: S.load, skills: S.skills || { sense: 0, channel: 0, vigor: 5 }, courage: S.courage };
@@ -357,7 +357,7 @@ class Game {
     S.foot[c] = { loc: next || loc, day: S.day, slot: S.slot };
     S.tmp.trace = c;
     const line = this.pick(D.traces[c]);
-    this.pushTemp([['say', '', line, ''], ['say', '', '（' + this.pick(D.traceThink) + '）', 'i']]);
+    this.pushTemp([['say', '', line, ''], ['say', '', this.pick(D.traceThink), '']]);
     const nm = D.locs[next || loc].n;
     this.note(this.sub(this.pick(D.traceNotes).replace('$who', this.charName(c)).replace('$loc', nm)), 'foot');
     this.diaryLine(this.pick(D.traceDiary).replace('$who', this.charName(c)));
@@ -417,7 +417,7 @@ class Game {
     if (r < 0.5 && D.traces[c] && ((D.sched[c] || {})[loc] || [0, 0, 0]).some(x => x > 0)) {
       const next = this.likelyLoc(c, (S.slot + 1) % 3);
       S.foot[c] = { loc: next, day: S.day, slot: S.slot };
-      this.pushTemp([['say', '', this.pick(D.missOpen), ''], ['say', '', this.pick(D.traces[c]), ''], ['say', '', '（' + this.pick(D.traceThink) + '）', 'i']]);
+      this.pushTemp([['say', '', this.pick(D.missOpen), ''], ['say', '', this.pick(D.traces[c]), ''], ['say', '', this.pick(D.traceThink), '']]);
       this.note(this.pick(D.traceNotes).replace('$who', this.charName(c)).replace('$loc', D.locs[next].n), 'foot');
       this.diaryLine(this.pick(D.missDiary).replace('$who', this.charName(c)));
       return;
@@ -427,7 +427,7 @@ class Game {
       const others = Object.keys(D.chars).filter(x => x !== c && this.canAppear(x) && S.chars[x].met && this.rnd() < this.presence(x, loc) * 1.3);
       if (others.length) {
         const o = this.pick(others); const ev = this.pickEvent(o, loc);
-        if (ev) { S.tmp.enc = o; this.markSeen(o, ev); this.push(ev.scene); this.pushTemp([['say', '', this.pick(D.missOpen), ''], ['say', '', '（' + this.pick(D.missOther).replace('$who', this.charName(c)) + '）', 'i']]); this.diaryLine(this.pick(D.missDiary).replace('$who', this.charName(c))); return; }
+        if (ev) { S.tmp.enc = o; this.markSeen(o, ev); this.push(ev.scene); this.pushTemp([['say', '', this.pick(D.missOpen), ''], ['say', '', this.pick(D.missOther).replace('$who', this.charName(c)), '']]); this.diaryLine(this.pick(D.missDiary).replace('$who', this.charName(c))); return; }
       }
     }
     // 3) nothing — still a written beat, not a dead end
@@ -442,7 +442,7 @@ class Game {
       ['say', '', this.pick(D.missOpen), ''],
       ['say', '', '我在' + place + '走了一圈。不是匆匆看一眼就走。', ''],
       ['say', '', beat, ''],
-      ['say', '', '（' + this.charName(c) + '今天不在。撲空也算一個故事。）', 'i']
+      ['say', '', this.charName(c) + '今天不在。撲空也算一個故事。', '']
     ]);
     this.diaryLine(this.pick(D.missDiary).replace('$who', this.charName(c)));
   }
@@ -499,7 +499,7 @@ class Game {
       this.miss(c, loc);
     }
     const why = this.visitReasons(c, loc);
-    this.pushTemp([['say', '', why, ''], ['say', '', '（先不要把名字說出來。除非我想說。）', 'i']]);
+    this.pushTemp([['say', '', why, ''], ['say', '', '先不要把名字說出來。除非我想說。', '']]);
     S.after = 'endslot';
   }
   async goTrain() {
@@ -541,7 +541,7 @@ class Game {
       else { const hang = (D.hang[d.c] || []).filter(h => this.cond(h.c)); this.push(this.pick(hang).scene); }
     } else {
       // stood up — a note and a later make-up
-      this.pushTemp([['say', '', this.pick(D.dateMiss).replace('$who', this.charName(d.c)), ''], ['say', '', '（' + this.pick(D.dateMissThink) + '）', 'i']]);
+      this.pushTemp([['say', '', this.pick(D.dateMiss).replace('$who', this.charName(d.c)), ''], ['say', '', this.pick(D.dateMissThink), '']]);
       this.queueLetter('sorry_' + d.c, true);
       this.diaryLine(this.pick(D.missDiary).replace('$who', this.charName(d.c)));
     }

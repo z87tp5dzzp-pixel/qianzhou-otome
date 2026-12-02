@@ -206,7 +206,7 @@ function makeIO(my) {
       if (!alive()) return dead();
       const c = $('#cg');
       if (id === 'none') { c.classList.add('hidden'); c.innerHTML = ''; return; }
-      c.innerHTML = ASSETS.cg[id] ? `<img src="img/cg/${id}.webp" style="width:100%;height:100%;object-fit:cover">` : `<div class="cgph"><b>CG・${esc(id)}</b><div>${esc(cap || '')}</div><b style="font-size:16px;margin-top:20px">（正式畫風確定後補上）</b></div>`;
+      c.innerHTML = ASSETS.cg[id] ? `<img src="img/cg/${id}.webp" style="width:100%;height:100%;object-fit:cover">` : `<div class="cgph"><b>CG・${esc(id)}</b><div>${esc(cap || '')}</div><b style="font-size:16px;margin-top:20px">正式畫風確定後再補上</b></div>`;
       c.classList.remove('hidden'); savePersist();
     },
     async title(t) {
@@ -237,7 +237,7 @@ function makeIO(my) {
       if (!alive()) return dead();
       const e = DATA.endings.find(x => x.id === id);
       savePersist();
-      $('#titlecard .tc-in').innerHTML = `<small>結局</small>${esc(e ? e.title : id)}<small style="margin-top:30px">（目前為第一版：第二章以後的正式劇情製作中）</small>`;
+      $('#titlecard .tc-in').innerHTML = `<small>結局</small>${esc(e ? e.title : id)}<small style="margin-top:30px">目前為第一版，第二章以後的正式劇情還在製作中。</small>`;
       show('#window', false); show('#quick', false); show('#hud', false); show('#titlecard', true); await sleep(1200); await waitTap(); show('#titlecard', false);
       toTitle();
     }
@@ -303,7 +303,7 @@ function meta(snap) { const S = snap; const where = S.display && S.display.bg &&
 function saveTo(key, snap) { if (!snap) return false; return Store.set(key, { meta: meta(snap), snap }); }
 function currentSnap() { if (!engine) return null; if (T.snapFn) return T.snapFn(); return engine.snapshot(); }
 const CHN = ['序章', '第一章', '第二章', '第三章', '第四章', '終章'];
-function slotLabel(r) { if (!r) return '<b>（空）</b>'; const m = r.meta, d = new Date(m.ts); return `<b>${CHN[m.ch] || ''}・第${m.day}日 ${SLOTS[m.slot]}</b>${esc(m.where || '')}<br><span style="opacity:.6">${d.getMonth() + 1}/${d.getDate()} ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}</span>`; }
+function slotLabel(r) { if (!r) return '<b>尚無存檔</b>'; const m = r.meta, d = new Date(m.ts); return `<b>${CHN[m.ch] || ''}・第${m.day}日 ${SLOTS[m.slot]}</b>${esc(m.where || '')}<br><span style="opacity:.6">${d.getMonth() + 1}/${d.getDate()} ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}</span>`; }
 function startFrom(snap) {
   token++; const my = token;
   engine = new Game(DATA, makeIO(my), persist); engine.restore(snap);
@@ -409,22 +409,22 @@ function renderTab(k, fromTitle) {
       const uniq = list.filter((e, i) => list.indexOf(e) === i);
       if (!uniq.length) return;
       const got = uniq.filter(e => persist.endings[e.id]).length;
-      C.insertAdjacentHTML('beforeend', `<h4>${gn}（${got}/${uniq.length}）</h4>`);
+      C.insertAdjacentHTML('beforeend', `<h4>${gn}　${got}／${uniq.length}</h4>`);
       const g = el('div', 'gal'); uniq.forEach(e => g.appendChild(el('div', persist.endings[e.id] ? 'on' : 'off', persist.endings[e.id] ? esc(e.title) : '？？？'))); C.appendChild(g);
     });
-    const cgs = Object.keys(persist.cgs); C.insertAdjacentHTML('beforeend', `<h4>CG（${cgs.length}）</h4><div style="opacity:.6;font-size:20px">正式畫風確認後，看過的場景會在這裡補上圖。</div>`);
+    const cgs = Object.keys(persist.cgs); C.insertAdjacentHTML('beforeend', `<h4>CG　已看過 ${cgs.length} 張</h4><div style="opacity:.6;font-size:20px">正式畫風確認後，看過的場景會在這裡補上圖。</div>`);
   } else if (k === 'settings') {
     C.innerHTML = '<h2>設定</h2>';
     const row = (lab, html) => { const r = el('div', 'set-row', `<span style="width:200px">${lab}</span>${html}`); C.appendChild(r); return r; };
     const r1 = row('音樂音量', `<input type="range" min="0" max="100" value="${Math.round(settings.bgm * 100)}"><span id="volv">${Math.round(settings.bgm * 100)}</span>`);
     r1.querySelector('input').oninput = e => { settings.bgm = e.target.value / 100; $('#volv').textContent = e.target.value; Snd.unlock(); Snd.apply(); saveSettings(); };
-    const r2 = row('靜音', `<button>${settings.mute ? '目前：靜音（點一下開聲音）' : '目前：有聲音（點一下靜音）'}</button>`);
+    const r2 = row('靜音', `<button>${settings.mute ? '目前：靜音，點一下開聲音' : '目前：有聲音，點一下靜音'}</button>`);
     r2.querySelector('button').onclick = e => { e.stopPropagation(); settings.mute = !settings.mute; Snd.apply(); saveSettings(); renderTab('settings', fromTitle); };
     const r3 = row('文字速度', `<input type="range" min="0" max="65" value="${settings.speed}">`); r3.querySelector('input').oninput = e => { settings.speed = +e.target.value; saveSettings(); };
     const r4 = row('自動播放間隔', `<input type="range" min="5" max="30" value="${Math.round(settings.auto * 10)}">`); r4.querySelector('input').oninput = e => { settings.auto = e.target.value / 10; saveSettings(); };
     C.insertAdjacentHTML('beforeend', '<p style="opacity:.6;font-size:20px;line-height:1.55">音樂預設大約六成音量。畫面右上角也有「音樂開／關」。<br>iPhone 請先把側邊開關或動作按鈕切到有聲——靜音時，Safari 和加到主畫面的 App 都不會出聲。實體音量鍵也會一起影響。</p>');
   } else if (k === 'data') {
-    C.innerHTML = '<h2>匯入／匯出存檔</h2><p style="font-size:21px;opacity:.75">換瀏覽器或換手機時用。按「匯出」後，把下面整段文字複製起來（存到備忘錄）；到新的地方按「匯入」，貼上即可。</p>';
+    C.innerHTML = '<h2>匯入／匯出存檔</h2><p style="font-size:21px;opacity:.75">換瀏覽器或換手機時用。按「匯出」後，把下面整段文字複製起來，也可以存到備忘錄；到新的地方按「匯入」，貼上即可。</p>';
     const ta = el('textarea'); C.appendChild(ta);
     const bx = el('div', '', ''); bx.style.marginTop = '12px';
     const b1 = el('button', 'btn', '匯出'); b1.onclick = async e => { e.stopPropagation(); const all = {}; Store.keys().forEach(k2 => { all[k2] = Store.get(k2); }); ta.value = 'QZ1:' + btoa(unescape(encodeURIComponent(JSON.stringify(all)))); ta.select(); try { await navigator.clipboard.writeText(ta.value); notify('已複製到剪貼簿。'); } catch (er) { notify('請長按文字框全選後複製。'); } };
