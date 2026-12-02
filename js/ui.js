@@ -14,7 +14,9 @@ const Store = {
   keys() { const out = []; for (let i = 0; i < localStorage.length; i++) { const k = localStorage.key(i); if (k && k.startsWith(NS)) out.push(k.slice(NS.length)); } return out; }
 };
 let DATA = null, ASSETS = { bg: {}, ch: {}, cg: {} };
-const settings = Object.assign({ bgm: 0.35, mute: false, speed: 34, auto: 1.6 }, Store.get('settings') || {});
+const _savedSet = Store.get('settings') || {};
+const settings = Object.assign({ bgm: 0.6, mute: false, speed: 34, auto: 1.6, volMigrated: false }, _savedSet);
+if (!settings.volMigrated && Math.abs((+_savedSet.bgm || 0) - 0.35) < 0.001) { settings.bgm = 0.6; settings.volMigrated = true; }
 const persist = Object.assign({ endings: {}, cgs: {}, quotes: {}, seenScenes: {} }, Store.get('persist') || {});
 const saveSettings = () => Store.set('settings', settings);
 const savePersist = () => Store.set('persist', persist);
@@ -27,41 +29,75 @@ function fit() {
 }
 // ---------------- audio (Web Audio gain; iOS ignores element.volume) ----------------
 const Snd = {
-  ctx: null, els: [], gains: [], i: 0, url: null, unlocked: false, pending: null,
+  ctx: null, els: [], gains: [], i: 0, url: null, unlocked: false, pending: null, wanted: null, tries: 0,
   unlock() {
-    if (this.unlocked) { if (this.ctx && this.ctx.state === 'suspended') this.ctx.resume(); return; }
-    this.unlocked = true;
-    const AC = window.AudioContext || window.webkitAudioContext;
-    try { this.ctx = AC ? new AC() : null; } catch (e) { this.ctx = null; }
-    for (let k = 0; k < 2; k++) {
-      const a = new Audio(); a.loop = true; a.preload = 'auto'; a.playsInline = true; a.crossOrigin = 'anonymous';
-      this.els.push(a);
-      if (this.ctx) { try { const src = this.ctx.createMediaElementSource(a); const g = this.ctx.createGain(); g.gain.value = 0; src.connect(g).connect(this.ctx.destination); this.gains.push(g); } catch (e) { this.gains.push(null); } }
-      else { a.volume = 0; this.gains.push(null); }
+    if (!this.unlocked) {
+      this.unlocked = true;
+      const AC = window.AudioContext || window.webkitAudioContext;
+      try { this.ctx = AC ? new AC() : null; } catch (e) { this.ctx = null; }
+      for (let k = 0; k < 2; k++) {
+        const a = new Audio();
+        a.loop = true; a.preload = 'auto'; a.playsInline = true;
+        try { a.setAttribute('playsinline', ''); a.setAttribute('webkit-playsinline', 'true'); } catch (e) {}
+        this.els.push(a);
+        if (this.ctx) {
+          try { const src = this.ctx.createMediaElementSource(a); const g = this.ctx.createGain(); g.gain.value = 0; src.connect(g).connect(this.ctx.destination); this.gains.push(g); }
+          catch (e) { this.gains.push(null); }
+        } else { a.volume = 0; this.gains.push(null); }
+      }
     }
-    if (this.ctx && this.ctx.state === 'suspended') this.ctx.resume();
-    $('#mm-tap').style.display = 'none';
-    const p = this.pending; this.pending = null; if (p) this.play(p);
+    if (this.ctx && this.ctx.state === 'suspended') { try { this.ctx.resume(); } catch (e) {} }
+    const hint = document.getElementById('mm-tap'); if (hint) hint.style.display = 'none';
+    const p = this.pending || this.wanted; this.pending = null; if (p) this.play(p);
+    this.syncBtn();
   },
   level() { return settings.mute ? 0 : Math.max(0, Math.min(1, settings.bgm)); },
   ramp(idx, to, sec) {
     const g = this.gains[idx], a = this.els[idx];
-    if (g && this.ctx) { const t = this.ctx.currentTime; g.gain.cancelScheduledValues(t); g.gain.setValueAtTime(g.gain.value, t); g.gain.linearRampToValueAtTime(to, t + sec); }
+    if (g && this.ctx) { const t0 = this.ctx.currentTime; g.gain.cancelScheduledValues(t0); g.gain.setValueAtTime(g.gain.value, t0); g.gain.linearRampToValueAtTime(to, t0 + sec); }
     else if (a) { a.volume = Math.max(0, Math.min(1, to)); }
+  },
+  kick(a) {
+    if (!a) return;
+    this.tries = 0;
+    const go = () => {
+      const pr = a.play();
+      if (pr && pr.catch) pr.catch(() => {
+        this.tries += 1;
+        if (this.tries < 8) setTimeout(go, 180 * this.tries);
+      });
+    };
+    go();
   },
   play(name) {
     if (!name) return;
+    this.wanted = name;
     if (!this.unlocked) { this.pending = name; return; }
+    if (this.ctx && this.ctx.state === 'suspended') { try { this.ctx.resume(); } catch (e) {} }
     const url = 'audio/' + name + '.mp3';
-    if (this.url === url) { this.ramp(this.i, this.level(), 1); return; }
+    if (this.url === url) { this.ramp(this.i, this.level(), 0.6); this.kick(this.els[this.i]); return; }
     const old = this.i, oldEl = this.els[old];
-    this.ramp(old, 0, 2.2); setTimeout(() => { if (this.i !== old) { try { oldEl.pause(); } catch (e) {} } }, 2400);
+    this.ramp(old, 0, 1.6); setTimeout(() => { if (this.i !== old) { try { oldEl.pause(); } catch (e) {} } }, 1800);
     this.i = 1 - old; this.url = url;
-    const a = this.els[this.i]; a.src = url; a.currentTime = 0;
-    const pr = a.play(); if (pr && pr.catch) pr.catch(() => {});
-    this.ramp(this.i, 0, 0.01); setTimeout(() => this.ramp(this.i, this.level(), 2.5), 60);
+    const a = this.els[this.i]; a.src = url; try { a.currentTime = 0; } catch (e) {}
+    this.ramp(this.i, 0, 0.01);
+    this.kick(a);
+    setTimeout(() => this.ramp(this.i, this.level(), 1.8), 40);
   },
-  apply() { if (this.unlocked) this.ramp(this.i, this.level(), 0.4); }
+  apply() { if (this.unlocked) this.ramp(this.i, this.level(), 0.35); this.syncBtn(); },
+  toggle() {
+    settings.mute = !settings.mute; saveSettings();
+    this.unlock(); this.apply();
+    if (!settings.mute && this.wanted) this.play(this.wanted);
+  },
+  syncBtn() {
+    const b = document.getElementById('btn-bgm');
+    const tbtn = document.getElementById('mm-bgm');
+    const on = this.unlocked && !settings.mute && this.level() > 0;
+    const lab = on ? '音樂開' : '音樂關';
+    if (b) { b.textContent = lab; b.classList.toggle('off', !on); }
+    if (tbtn) { tbtn.textContent = lab; tbtn.classList.toggle('off', !on); }
+  }
 };
 // ---------------- placeholders (formal art pending style approval) ----------------
 const BGPAL = {
@@ -119,7 +155,7 @@ const T = { mode: '', auto: false, skip: false, log: [], snapFn: null, hubSnap: 
 const dead = () => new Promise(() => {});
 function show(id, on) { $(id).classList.toggle('hidden', !on); }
 function clockText() { const S = engine.S; const wk = (S.day - 4 + 700) % 7; const f = engine.festival(); return `第${S.day}日・週${WEEK[wk]}・${SLOTS[S.slot]}<em>${S.wx}${f ? '・' + f.n : ''}${engine.examWeek() ? '・考核週' : ''}</em>`; }
-function updHud() { if (!engine) return; $('#datechip').innerHTML = clockText(); $('#mailbadge').classList.toggle('on', engine.S.letters.some(l => !l.read)); setWeather(engine.S.wx); }
+function updHud() { if (!engine) return; $('#datechip').innerHTML = clockText(); $('#mailbadge').classList.toggle('on', engine.S.letters.some(l => !l.read)); setWeather(engine.S.wx); Snd.syncBtn(); }
 function waitTap(target) {
   return new Promise(res => {
     const h = e => { if (e.target.closest('#quick,#hud,#gmenu,#modal,button')) return; e.preventDefault && e.preventDefault(); document.removeEventListener('pointerup', h, true); res(); };
@@ -221,14 +257,16 @@ function hubUI(spec, g, alive) {
     const back = (fn) => { const b = el('button', 'hub-back', '返回'); b.onclick = e => { e.stopPropagation(); fn(); }; return b; };
     function root() {
       const hint = spec.load >= 70 ? '指尖冷得不像話。今天也許該早點休息。' : spec.load >= 40 ? '有點累，可是還撐得住。' : '';
-      P.innerHTML = head(`${SLOTS[spec.slot]}要做什麼？`, hint);
+      const sk = spec.skills || { sense: 0, channel: 0, vigor: 5 };
+      const skline = `感知 ${sk.sense||0}　疏導 ${sk.channel||0}　體力 ${sk.vigor||0}　勇氣 ${spec.courage||0}`;
+      P.innerHTML = head(`${SLOTS[spec.slot]}要做什麼？`, (hint ? hint + '　' : '') + skline);
       const grid = el('div', 'hub-grid acts');
       spec.acts.forEach(a => {
-        const b = el('button', 'hcard' + (a.k === 'date' ? ' hl' : ''), `<b>${esc(a.label)}</b><span>${esc(a.sub || '')}</span>`);
+        const b = el('button', 'hcard' + (a.k === 'date' || a.k === 'fest' ? ' hl' : ''), `<b>${esc(a.label)}</b><span>${esc(a.sub || '')}</span>`);
         b.onclick = e => { e.stopPropagation(); Snd.unlock();
           if (a.k === 'wander') return locs(l => nightAsk(l));
-          if (a.k === 'find') return people(spec.findable, '去找誰？', c => locs(l => done({ k: 'find', c, loc: l }), `我覺得 ${g.charName(c)} 會在哪裡？`));
-          if (a.k === 'guide') { if (spec.load >= 70) { notify('手太冷了，今天疏導不了。'); return; } return people(spec.guideable, '和誰一起練習？', c => done({ k: 'guide', c })); }
+          if (a.k === 'visit' || a.k === 'find') return people(spec.findable, '去見誰？', c => done({ k: 'visit', c }));
+          if (a.k === 'guide') { if (spec.load >= 70) { notify('手太冷了，今天疏導不了。'); return; } return people(spec.guideable, '替誰疏導？', c => done({ k: 'guide', c })); }
           done({ k: a.k });
         };
         grid.appendChild(b);
@@ -311,7 +349,15 @@ function renderTab(k, fromTitle) {
   const C = $('#gm-content'); C.innerHTML = ''; C.scrollTop = 0;
   const S = engine && engine.S;
   if (k === 'rel') {
-    C.innerHTML = '<h2>關係</h2><div style="opacity:.6;font-size:20px;margin-bottom:8px">人心沒有刻度。這裡只寫我的感覺。</div>';
+    const sk = (engine.S.skills || { sense: 0, channel: 0, vigor: 5 });
+    const band = (n) => n >= 26 ? '幾乎成為本能' : n >= 17 ? '已經相當熟練' : n >= 9 ? '開始穩定' : n >= 4 ? '開始順手' : '還很生澀';
+    const bar = (n) => `<i class="skbar"><b style="width:${Math.min(100, n / 40 * 100)}%"></b></i>`;
+    C.innerHTML = '<h2>關係</h2><div class="skillbox"><div class="sk-h">我的能力</div>' +
+      `<div class="sk">感知<span>${band(sk.sense||0)}</span>${bar(sk.sense||0)}</div>` +
+      `<div class="sk">疏導<span>${band(sk.channel||0)}</span>${bar(sk.channel||0)}</div>` +
+      `<div class="sk">體力<span>${band(sk.vigor||0)}</span>${bar(sk.vigor||0)}</div>` +
+      `<div class="sk">勇氣<span>${band(engine.S.courage||0)}</span>${bar((engine.S.courage||0)*1.2)}</div>` +
+      '</div><div style="opacity:.6;font-size:20px;margin:10px 0 8px">人心沒有刻度。下面只寫我對他們的感覺，沒有數字。</div>';
     engine.metList().forEach(c => { const d = DATA.chars[c], ch = S.chars[c]; const q = [...S.quotes].reverse().find(x => x.c === c);
       const named = !d.alias || S.flags[d.alias.flag];
       C.insertAdjacentHTML('beforeend', `<div class="rel"><div class="sw" style="background:${d.color}"></div><div><b>${esc(engine.charName(c))}</b><small>${esc(named ? d.role : '名字還不知道')}${ch.stage ? '・' + STAGE[ch.stage] : ''}</small><p>${esc(feelText(c))}</p>${q ? `<p class="q">「${esc(q.t.replace(/^「|」$/g, ''))}」</p>` : ''}</div></div>`); });
@@ -376,7 +422,7 @@ function renderTab(k, fromTitle) {
     r2.querySelector('button').onclick = e => { e.stopPropagation(); settings.mute = !settings.mute; Snd.apply(); saveSettings(); renderTab('settings', fromTitle); };
     const r3 = row('文字速度', `<input type="range" min="0" max="65" value="${settings.speed}">`); r3.querySelector('input').oninput = e => { settings.speed = +e.target.value; saveSettings(); };
     const r4 = row('自動播放間隔', `<input type="range" min="5" max="30" value="${Math.round(settings.auto * 10)}">`); r4.querySelector('input').oninput = e => { settings.auto = e.target.value / 10; saveSettings(); };
-    C.insertAdjacentHTML('beforeend', '<p style="opacity:.6;font-size:20px">音樂預設很輕（35%）。iPhone 的實體音量鍵也會一起影響。</p>');
+    C.insertAdjacentHTML('beforeend', '<p style="opacity:.6;font-size:20px;line-height:1.55">音樂預設大約六成音量。畫面右上角也有「音樂開／關」。<br>iPhone 請先把側邊開關或動作按鈕切到有聲——靜音時，Safari 和加到主畫面的 App 都不會出聲。實體音量鍵也會一起影響。</p>');
   } else if (k === 'data') {
     C.innerHTML = '<h2>匯入／匯出存檔</h2><p style="font-size:21px;opacity:.75">換瀏覽器或換手機時用。按「匯出」後，把下面整段文字複製起來（存到備忘錄）；到新的地方按「匯入」，貼上即可。</p>';
     const ta = el('textarea'); C.appendChild(ta);
@@ -408,8 +454,16 @@ function quickAct(q) {
 // ---------------- boot ----------------
 async function boot() {
   fit(); addEventListener('resize', fit); addEventListener('orientationchange', () => setTimeout(fit, 300));
-  document.addEventListener('touchstart', () => Snd.unlock(), { passive: true });
-  document.addEventListener('pointerdown', () => Snd.unlock());
+  const armAudio = ev => { Snd.unlock(); };
+  document.addEventListener('touchstart', armAudio, { passive: true });
+  document.addEventListener('touchend', armAudio, { passive: true });
+  document.addEventListener('pointerdown', armAudio);
+  document.addEventListener('click', armAudio);
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) return;
+    Snd.unlock();
+    if (Snd.wanted) Snd.play(Snd.wanted);
+  });
   const v = window.QZ_VER || '';
   const [d, a, cr] = await Promise.all([
     fetch('data/story.json?v=' + v).then(r => r.json()),
@@ -430,7 +484,9 @@ async function boot() {
   $('#btn-mail').onclick = e => { e.stopPropagation(); openGM('mail'); };
   document.querySelectorAll('#quick button').forEach(b => b.onclick = e => { e.stopPropagation(); quickAct(b.dataset.q); });
   $('#mainmenu').addEventListener('pointerdown', () => { Snd.unlock(); Snd.play('title'); });
-  refreshTitle(); Snd.play('title');
+  const bindBgm = id => { const b = $(id); if (b) b.onclick = e => { e.stopPropagation(); Snd.unlock(); Snd.toggle(); }; };
+  bindBgm('#btn-bgm'); bindBgm('#mm-bgm');
+  refreshTitle(); Snd.play('title'); Snd.syncBtn();
   $('#boot').remove();
   if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('service-worker.js').catch(() => {});
   window.__QZ = { get engine() { return engine; }, T, startFrom, newGame, Store };

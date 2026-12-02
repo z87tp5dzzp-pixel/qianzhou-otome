@@ -25,7 +25,7 @@ class Game {
       v: 1, name: name || '亞思', nick: nick || '亞希', day: 1, slot: 2, wx: '晴', chapter: 0,
       seed: (seed == null ? (Math.random() * 2 ** 31) | 0 : seed), chars, pairs: {}, flags: {}, know: {},
       notes: [], diary: [], today: [], letters: [], dates: [], foot: {}, seenEv: {}, cyc: {}, done: {},
-      load: 0, courage: 0, lies: { told: 0, caught: 0 }, roster: [], tmp: {}, stack: [], after: null, phase: 'start',
+      load: 0, courage: 0, skills: { sense: 0, channel: 0, vigor: 5 }, lies: { told: 0, caught: 0 }, roster: [], tmp: {}, stack: [], after: null, phase: 'start',
       quotes: [], log: { wander: 0, find: 0, found: 0, miss: 0 }, ending: null, display: { bg: null, bgm: null, show: [] }
     };
     return this.S;
@@ -43,7 +43,7 @@ class Game {
       stage: c => S.chars[c].stage, met: c => !!S.chars[c].met, f: k => S.flags[k] || 0, know: k => !!S.know[k],
       pair: (a, b) => S.pairs[[a, b].sort().join('+')] || 0, seen: id => !!S.seenEv[id], caught: () => !!S.tmp.caught,
       rnd: p => g.rnd() < p, get day() { return S.day; }, get slot() { return S.slot; }, get wx() { return S.wx; },
-      get load() { return S.load; }, get courage() { return S.courage; }, get ch() { return S.chapter; },
+      get load() { return S.load; }, get courage() { return S.courage; }, get ch() { return S.chapter; }, sense: () => (S.skills||{}).sense||0, channel: () => (S.skills||{}).channel||0, vigor: () => (S.skills||{}).vigor||0,
       get lies() { return S.lies.told; }, get comp() { return S.tmp.comp || ''; }, get enc() { return S.tmp.enc || ''; },
       get loc() { return S.tmp.loc || ''; }, wk: () => (S.day - 4 + 700) % 7,
       top: () => g.topChar(), metCount: () => PUBLIC.filter(c => S.chars[c].met).length
@@ -81,6 +81,9 @@ class Game {
         case 'know': if (!S.know[e[1]]) { S.know[e[1]] = S.day; } break;
         case 'load': S.load = clamp(S.load + e[1], 0, 100); break;
         case 'courage': S.courage = clamp(S.courage + e[1], 0, 30); break;
+        case 'sense': case 'channel': case 'vigor': {
+          S.skills = S.skills || { sense: 0, channel: 0, vigor: 5 };
+          S.skills[e[0]] = clamp((S.skills[e[0]] || 0) + e[1], 0, 40); break; }
       }
     }
   }
@@ -212,14 +215,17 @@ class Game {
     const wk = (S.day - 4 + 700) % 7;
     const acts = [];
     if (date) acts.push({ k: 'date', label: '赴約', sub: this.charName(date.c) + '・' + D.locs[date.loc].n });
-    acts.push({ k: 'wander', label: '閒逛', sub: '只選地方，不知道會遇見誰' });
+    const fest = this.festival();
+    if (fest && S.slot === 2) acts.push({ k: 'fest', label: fest.n, sub: '今晚的活動。去了就會有故事' });
+    acts.push({ k: 'wander', label: '四處走走', sub: '只選地方。去了一定會碰上點什麼' });
     const findable = this.metList().filter(c => !D.chars[c].nofind || S.flags[D.chars[c].nofind]);
-    if (findable.length) acts.push({ k: 'find', label: '去找人', sub: '猜他會在哪裡——可能撲空' });
-    if (S.slot === 0 && wk < 5 && S.chapter >= 1) acts.push({ k: 'class', label: '上課', sub: '銀階講堂的課表' });
-    if (S.flags.guide_open && S.slot > 0) acts.push({ k: 'guide', label: '疏導練習', sub: '疏導室・和誰一起' + (S.load >= 70 ? '（我的手太冷了）' : '') });
+    if (findable.length) acts.push({ k: 'visit', label: '去見他', sub: '我想起一個說得通的地方，直接過去' });
+    if (S.slot === 0 && wk < 5 && S.chapter >= 1) acts.push({ k: 'class', label: '上課', sub: '聽課，感知會慢慢長' });
+    if (S.chapter >= 1) acts.push({ k: 'train', label: '嚮導練習', sub: '練感知和疏導。有時會碰上需要幫忙的人' });
+    if (S.flags.guide_open && S.slot > 0) acts.push({ k: 'guide', label: '替誰疏導', sub: '疏導室・和誰一起' + (S.load >= 70 ? '（我的手太冷了）' : '') });
     acts.push({ k: 'rest', label: '休息', sub: S.slot === 2 ? '早點回房，點一盞燈' : '回房躺一下' });
     const guideable = this.metList().filter(c => D.guide[c] && this.cond(D.guideCond && D.guideCond[c]));
-    return { day: S.day, slot: S.slot, wx: S.wx, wk, acts, locs, findable, guideable, date, fest: this.festival(), exam: this.examWeek(), load: S.load };
+    return { day: S.day, slot: S.slot, wx: S.wx, wk, acts, locs, findable, guideable, date, fest: fest, exam: this.examWeek(), load: S.load, skills: S.skills || { sense: 0, channel: 0, vigor: 5 }, courage: S.courage };
   }
   availLocs() {
     const S = this.S, D = this.D, out = [];
@@ -264,9 +270,11 @@ class Game {
     S.tmp = { loc: act.loc || '' };
     switch (act.k) {
       case 'wander': S.log.wander++; return this.wander(act.loc, act.comp);
-      case 'find': S.log.find++; return this.find(act.c, act.loc);
+      case 'find': case 'visit': S.log.find++; return this.goVisit(act.c, act.loc);
       case 'date': return this.goDate();
       case 'class': return this.goClass();
+      case 'train': return this.goTrain();
+      case 'fest': return this.goFest();
       case 'guide': return this.goGuide(act.c);
       case 'rest': return this.rest();
     }
@@ -290,7 +298,7 @@ class Game {
     }
     // who is here?
     const cands = Object.keys(D.chars).filter(c => this.canAppear(c));
-    const present = cands.filter(c => this.rnd() < this.presence(c, loc));
+    const present = cands.filter(c => this.rnd() < this.presence(c, loc) * 1.5);
     // drop to at most two
     let chosen = null;
     if (present.length) {
@@ -304,10 +312,11 @@ class Game {
         this.push(ev.scene); S.after = 'endslot'; return;
       }
     }
-    // nobody (or nothing to play): footprint / rumor / atmosphere
+    // nobody (or nothing to play): always a written scene
     const r = this.rnd();
-    if (r < 0.4 && this.traceAt(loc)) { S.after = 'endslot'; return; }
-    if (r < 0.65 && this.rumor()) { S.after = 'endslot'; return; }
+    if (r < 0.28 && this.traceAt(loc)) { S.after = 'endslot'; return; }
+    if (r < 0.5 && this.rumor()) { S.after = 'endslot'; return; }
+    if (this.randEvent(loc)) { S.after = 'endslot'; return; }
     this.atmos(loc); S.after = 'endslot';
   }
   hasFresh(c, loc) { return (this.D.events[c] || []).some(e => e.once && !this.S.seenEv[e.id] && this.evOk(Object.assign({ c }, e), loc)); }
@@ -421,9 +430,102 @@ class Game {
         if (ev) { S.tmp.enc = o; this.markSeen(o, ev); this.push(ev.scene); this.pushTemp([['say', '', this.pick(D.missOpen), ''], ['say', '', '（' + this.pick(D.missOther).replace('$who', this.charName(c)) + '）', 'i']]); this.diaryLine(this.pick(D.missDiary).replace('$who', this.charName(c))); return; }
       }
     }
-    // 3) nothing — only the place
-    this.pushTemp([['say', '', this.pick(D.missOpen), ''], ['say', '', '（' + this.pick(D.missEmpty).replace('$who', this.charName(c)) + '）', 'i']]);
+    // 3) nothing — still a written beat, not a dead end
+    const place = (D.locs[loc] && D.locs[loc].n) || '這裡';
+    const beat = this.pick([
+      '角落裡有一杯還微溫的茶，座位已經空了。椅子拉出來的角度，像有人坐過、又忽然想起別的事。',
+      '地面上有一行還新的腳印，到轉角就斷了。我跟了兩步，只聽見自己的呼吸。',
+      '我在這裡坐了一會兒。等到燈光的顏色變了，還是只有我。',
+      '有人把一扇窗關上。窗玻璃上還有一點掌溫，人已經不在。'
+    ]);
+    this.pushTemp([
+      ['say', '', this.pick(D.missOpen), ''],
+      ['say', '', '我在' + place + '走了一圈。不是匆匆看一眼就走。', ''],
+      ['say', '', beat, ''],
+      ['say', '', '（' + this.charName(c) + '今天不在。撲空也算一個故事。）', 'i']
+    ]);
     this.diaryLine(this.pick(D.missDiary).replace('$who', this.charName(c)));
+  }
+
+  randEvent(loc) {
+    const S = this.S, D = this.D;
+    const pool = (D.randEvents || []).filter(e => this.cond(e.c) && !(e.once && S.seenEv['RV:' + e.scene]) && (!e.locs || e.locs.includes(loc)) && (!e.slots || e.slots.includes(S.slot)));
+    if (!pool.length) return false;
+    const e = this.wpick(pool, x => x.w || 1);
+    if (e.once) S.seenEv['RV:' + e.scene] = S.day;
+    S.cyc['RV:' + e.scene] = (S.cyc['RV:' + e.scene] || 0) + 1;
+    this.grow('vigor', 1);
+    this.push(e.scene);
+    return true;
+  }
+  grow(k, n) {
+    const S = this.S; S.skills = S.skills || { sense: 0, channel: 0, vigor: 5 };
+    S.skills[k] = clamp((S.skills[k] || 0) + n, 0, 40);
+  }
+  visitReasons(c, loc) {
+    const D = this.D, S = this.S, nm = this.charName(c), place = D.locs[loc] ? D.locs[loc].n : '那裡';
+    const f = S.foot[c];
+    if (f && f.loc === loc) return '手帳裡還留著他往' + place + '去的痕跡。我就照那行字走。';
+    const pool = (D.visitWhy && D.visitWhy[c]) || [];
+    const hit = pool.filter(x => !x.loc || x.loc === loc);
+    if (hit.length) return this.sub(this.pick(hit).t.replace('$loc', place).replace('$who', nm));
+    return '我沒有十足的把握。只是覺得，' + nm + '這種時候，也許會在' + place + '。';
+  }
+  async goVisit(c, loc0) {
+    const S = this.S, D = this.D;
+    const loc = loc0 || this.likelyLoc(c, S.slot) || this.availLocs().filter(l => !l.closed).map(l => l.id)[0] || 'hall';
+    S.tmp.loc = loc; S.slotUsed = true; S.tmp.target = c;
+    await this.io.bg(loc); S.display.bg = loc; S.display.show = []; this.io.show && this.io.show([], this);
+    // resolve first (push outcome), then reason on top so it plays first
+    let p = this.presence(c, loc);
+    let pf = p > 0 ? Math.min(0.88, p * 1.55 + (S.chars[c].aff >= 8 ? 0.1 : 0)) : 0.16;
+    if (D.chars[c].steady) pf = Math.min(0.92, pf + 0.12);
+    const f = S.foot[c]; if (f && f.loc === loc) pf = Math.min(0.95, pf + 0.15);
+    if (this.canAppear(c) && this.rnd() < pf) {
+      S.log.found++;
+      const ev = this.pickEvent(c, loc);
+      const hang = (D.hang[c] || []).filter(h => this.cond(h.c));
+      S.tmp.enc = c;
+      if (ev && ev.once) { this.markSeen(c, ev); this.push(ev.scene); }
+      else if (hang.length) {
+        const cy = S.cyc; hang.sort((a, b) => (cy['H:' + a.scene] || 0) - (cy['H:' + b.scene] || 0));
+        const mv = cy['H:' + hang[0].scene] || 0; const h = this.pick(hang.filter(x => (cy['H:' + x.scene] || 0) === mv));
+        cy['H:' + h.scene] = (cy['H:' + h.scene] || 0) + 1; S.chars[c].last = S.day; S.chars[c].seen++; delete S.foot[c];
+        this.push(h.scene);
+      } else if (ev) { this.markSeen(c, ev); this.push(ev.scene); }
+      else { this.miss(c, loc); }
+    } else {
+      S.log.miss++;
+      this.miss(c, loc);
+    }
+    const why = this.visitReasons(c, loc);
+    this.pushTemp([['say', '', why, ''], ['say', '', '（先不要把名字說出來。除非我想說。）', 'i']]);
+    S.after = 'endslot';
+  }
+  async goTrain() {
+    const S = this.S, D = this.D; S.slotUsed = true;
+    const loc = S.slot === 2 ? 'under' : (S.wx === '雨' ? 'lib' : 'green');
+    S.tmp.loc = loc;
+    await this.io.bg(loc); S.display.bg = loc;
+    this.grow('sense', 1); this.grow('channel', 1); this.grow('vigor', S.slot === 2 ? 1 : 0);
+    S.load = clamp(S.load + 6, 0, 100);
+    // special bonding crisis: early intimacy with a plausible reason
+    const crisis = this.metList().filter(c => D.scenes['int_crisis_' + c] && !S.flags['crisis_' + c] && (c === 'grev' || c === 'bram' || c === 'hugh' || c === 'theo'));
+    if (crisis.length && S.day >= 8 && this.rnd() < 0.32) {
+      const c = this.pick(crisis);
+      S.flags['crisis_' + c] = 1; S.tmp.enc = c; S.chars[c].last = S.day; S.chars[c].seen++;
+      this.push('int_crisis_' + c); S.after = 'endslot'; return;
+    }
+    const pool = (D.trainScenes || []).filter(e => this.cond(e.c));
+    const sc = pool.length ? this.pick(pool).scene : 'train_1';
+    this.push(sc); S.after = 'endslot';
+  }
+  async goFest() {
+    const S = this.S, f = this.festival(); S.slotUsed = true;
+    const loc = 'lantern';
+    await this.io.bg(loc); S.display.bg = loc; S.display.bgm = 'lantern'; this.io.bgm && this.io.bgm('lantern');
+    const sc = (f && f.scene && this.D.scenes[f.scene]) ? f.scene : (this.D.scenes.fest_free ? 'fest_free' : 'a_any_1');
+    this.push(sc); S.after = 'endslot';
   }
   async goDate() {
     const S = this.S, D = this.D;
@@ -453,17 +555,22 @@ class Game {
     const once = pool.filter(c => c.once); const pickc = once.length ? once[0] : pool[0];
     cy['C:' + pickc.scene] = (cy['C:' + pickc.scene] || 0) + 1; S.seenEv['C:' + pickc.scene] = S.day;
     S.flags.classes = (S.flags.classes || 0) + 1;
+    this.grow('sense', 1); this.grow('channel', 1);
     this.push(pickc.scene); S.after = 'endslot';
   }
   async goGuide(c) {
     const S = this.S, D = this.D; S.slotUsed = true; S.tmp.loc = 'clinic'; S.tmp.enc = c;
     await this.io.bg('clinic'); S.display.bg = 'clinic';
     S.chars[c].last = S.day; S.chars[c].seen++;
+    this.grow('channel', 2);
+    if (this.D.scenes['int_crisis_' + c] && !S.flags['crisis_' + c] && S.day >= 8 && this.rnd() < 0.22) {
+      S.flags['crisis_' + c] = 1; this.push('int_crisis_' + c); S.after = 'endslot'; return;
+    }
     this.push(D.guide[c]); S.after = 'endslot';
   }
   async rest() {
     const S = this.S; S.slotUsed = true;
-    S.load = clamp(S.load - (S.slot === 2 ? 20 : 12), 0, 100);
+    S.load = clamp(S.load - (S.slot === 2 ? 20 : 12), 0, 100); this.grow('vigor', 1);
     await this.io.bg('room'); S.display.bg = 'room';
     const pool = this.D.restScenes.filter(r => r.slot.includes(S.slot) && this.cond(r.c));
     const cy = S.cyc; pool.sort((a, b) => (cy['R:' + a.scene] || 0) - (cy['R:' + b.scene] || 0));

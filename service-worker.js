@@ -1,5 +1,5 @@
 /* 淺晝 service worker — only touches caches whose name starts with "qz1-" */
-const VER = '202612020509';
+const VER = '202612021727';
 const CACHE = 'qz1-' + VER;
 const CORE = ['./', 'index.html', 'style.css?v=' + VER, 'js/engine.js?v=' + VER, 'js/ui.js?v=' + VER, 'data/story.json?v=' + VER, 'data/assets.json?v=' + VER, 'CREDITS.txt?v=' + VER, 'manifest.json', 'icons/icon-180.png', 'icons/icon-192.png'];
 self.addEventListener('install', e => { e.waitUntil(caches.open(CACHE).then(c => c.addAll(CORE)).then(() => self.skipWaiting()).catch(() => self.skipWaiting())); });

@@ -36,7 +36,7 @@ button { font-family:inherit; cursor:pointer; }
 #datechip { position:absolute; left:24px; top:16px; padding:8px 22px; background:rgba(20,24,36,.72); border:1px solid rgba(255,255,255,.18); border-radius:22px; font-size:24px; letter-spacing:.08em; }
 #datechip em { font-style:normal; color:var(--gold); margin-left:10px; }
 .hbtn { position:absolute; top:14px; padding:8px 22px; font-size:24px; color:var(--ivory); background:rgba(20,24,36,.72); border:1px solid rgba(255,255,255,.2); border-radius:22px; }
-#btn-menu { right:24px; } #btn-mail { right:150px; }
+#btn-menu { right:24px; } #btn-mail { right:150px; } #btn-bgm { right:276px; } #btn-bgm.off, #mm-bgm.off { opacity:.55; }
 #mailbadge { display:none; position:absolute; right:-4px; top:-4px; width:16px; height:16px; border-radius:50%; background:var(--rose); }
 #mailbadge.on { display:block; }
 /* ---------- text window ---------- */
@@ -150,3 +150,14 @@ button { font-family:inherit; cursor:pointer; }
 .md-btns button { margin:0; }
 #notify { position:absolute; left:50%; top:84px; transform:translateX(-50%); z-index:70; display:flex; flex-direction:column; gap:8px; pointer-events:none; }
 #notify div { padding:8px 26px; font-size:22px; background:rgba(20,24,36,.88); border:1px solid rgba(201,167,106,.5); border-radius:20px; animation:fadein .3s; white-space:nowrap; }
+
+.mm-bgm { position:absolute; right:48px; bottom:52px; padding:8px 18px; font-size:20px; letter-spacing:.12em; color:rgba(40,44,60,.9); background:rgba(255,255,255,.35); border:1px solid rgba(40,44,60,.2); border-radius:22px; z-index:6; }
+.skillbox { background:rgba(20,24,36,.06); border:1px solid rgba(20,24,36,.12); border-radius:14px; padding:12px 16px 8px; margin:0 0 12px; }
+.skillbox .sk-h { font-size:20px; letter-spacing:.14em; opacity:.7; margin-bottom:8px; }
+.skillbox .sk { display:flex; align-items:center; gap:12px; font-size:22px; margin:6px 0; }
+.skillbox .sk span { flex:1; opacity:.8; font-size:20px; }
+.skbar { display:inline-block; width:180px; height:8px; background:rgba(20,24,36,.12); border-radius:8px; overflow:hidden; }
+.skbar b { display:block; height:100%; background:linear-gradient(90deg,#c4a36a,#e8d5a3); border-radius:8px; }
+@media (max-width:900px){
+  #btn-bgm { right:276px; }
+}
