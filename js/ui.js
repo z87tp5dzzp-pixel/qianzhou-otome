@@ -21,11 +21,22 @@ const persist = Object.assign({ endings: {}, cgs: {}, quotes: {}, seenScenes: {}
 const saveSettings = () => Store.set('settings', settings);
 const savePersist = () => Store.set('persist', persist);
 // ---------------- layout: fixed 1280×720 stage, scaled + letterboxed ----------------
+const V = { small: false, touch: false, scale: 1 };
 function fit() {
-  const g = $('#game'), W = window.innerWidth, H = window.innerHeight;
-  const s = Math.min(W / 1280, H / 720);
-  g.style.transform = `translate(${((W - 1280 * s) / 2).toFixed(2)}px, ${((H - 720 * s) / 2).toFixed(2)}px) scale(${s.toFixed(5)})`;
-  $('#frame').classList.toggle('portrait', H > W);
+  const g = $('#game'), safe = $('#safe');
+  const cs = safe ? getComputedStyle(safe) : { paddingLeft: 0, paddingRight: 0, paddingTop: 0, paddingBottom: 0 };
+  const l = parseFloat(cs.paddingLeft) || 0, r = parseFloat(cs.paddingRight) || 0, tp = parseFloat(cs.paddingTop) || 0, b = parseFloat(cs.paddingBottom) || 0;
+  const W = Math.max(1, window.innerWidth - l - r), H = Math.max(1, window.innerHeight - tp - b);
+  const s = Math.min(W / 1280, H / 720); V.scale = s;
+  g.style.transform = `translate(${(l + (W - 1280 * s) / 2).toFixed(2)}px, ${(tp + (H - 720 * s) / 2).toFixed(2)}px) scale(${s.toFixed(5)})`;
+  $('#frame').classList.toggle('portrait', window.innerHeight > window.innerWidth * 1.05);
+  const coarse = window.matchMedia('(pointer: coarse)').matches;
+  const small = coarse && Math.min(screen.width, screen.height) < 600;
+  if (small !== V.small || coarse !== V.touch) {
+    V.small = small; V.touch = coarse;
+    g.classList.toggle('small', small); g.classList.toggle('touch', coarse);
+    buildQuick();
+  }
 }
 // ---------------- audio (Web Audio gain; iOS ignores element.volume) ----------------
 const Snd = {
@@ -151,7 +162,7 @@ function modal(msg, btns) {
 }
 // ---------------- game io ----------------
 let engine = null, token = 0;
-const T = { mode: '', auto: false, skip: false, log: [], snapFn: null, hubSnap: null };
+const T = { mode: '', auto: false, skip: false, toChoice: false, log: [], snapFn: null, hubSnap: null, lastChoice: null };
 const dead = () => new Promise(() => {});
 function show(id, on) { $(id).classList.toggle('hidden', !on); }
 function clockText() { const S = engine.S; const wk = (S.day - 4 + 700) % 7; const f = engine.festival(); return `第${S.day}日・週${WEEK[wk]}・${SLOTS[S.slot]}<em>${S.wx}${f ? '・' + f.n : ''}${engine.examWeek() ? '・考核週' : ''}</em>`; }
@@ -170,33 +181,39 @@ function makeIO(my) {
     async say(line, snapFn) {
       if (!alive()) return dead();
       T.snapFn = snapFn; T.hubSnap = null;
+      if (snapFn) rbPush(false, snapFn());
       show('#window', true); show('#quick', true); show('#hubpanel', false); show('#hud', true); updHud();
+      const win = $('#window'); win.classList.remove('done'); win.classList.toggle('narr', !line.who);
       const nb = $('#namebox'); $('#who').textContent = line.who || ''; nb.classList.toggle('empty', !line.who);
       const tx = $('#text'); tx.classList.toggle('inner', line.kind === 'i');
       T.log.push(line); if (T.log.length > 150) T.log.shift();
       const full = line.text; tx.textContent = '';
-      if (T.skip) { tx.textContent = full; await sleep(40); if (!alive()) return dead(); return; }
+      const rushing = T.skip || T.toChoice;
+      if (rushing) { tx.textContent = full; win.classList.add('done'); await sleep(30); if (!alive()) return dead(); return; }
       let done = false, i = 0;
       const skipTap = e => { if (e.target.closest('#quick,#hud,#gmenu,#modal,button')) return; done = true; };
       document.addEventListener('pointerdown', skipTap, true);
       const spd = Math.max(5, 70 - settings.speed);
       while (!done && i < full.length) { i++; tx.textContent = full.slice(0, i); await sleep(spd); }
       document.removeEventListener('pointerdown', skipTap, true);
-      tx.textContent = full;
+      tx.textContent = full; win.classList.add('done');
       if (!alive()) return dead();
       if (T.auto) { await Promise.race([sleep(600 + full.length * 55 * settings.auto), waitTap()]); }
       else await waitTap();
       if (!alive()) return dead();
     },
-    choiceSnap(s) { T.lastChoice = s; },
+    choiceSnap(s) { T.lastChoice = s; rbPush(true, s); },
     async choose(prompt, opts) {
       if (!alive()) return dead();
-      T.skip = false; setQuick();
+      T.skip = false; T.toChoice = false; syncQuick();
       T.snapFn = () => T.lastChoice;
       return new Promise(res => {
         $('#cprompt').textContent = prompt || ''; const l = $('#clist'); l.innerHTML = '';
         opts.forEach((o, k) => { const b = el('button', '', (o.lie ? '<span class="lie">小謊</span>' : '') + esc(o.t)); b.onclick = e => { e.stopPropagation(); Snd.unlock(); show('#choices', false); res(k); }; l.appendChild(b); });
-        show('#choices', true);
+        $('#choices').classList.toggle('noprompt', !prompt);
+        show('#window', true); $('#window').classList.add('done');
+        show('#choices', true); show('#quick', true);
+        l.classList.toggle('over', l.scrollHeight > l.clientHeight + 1);
       });
     },
     async bg(id) { if (!alive()) return dead(); setBg(id); await sleep(T.skip ? 0 : 200); },
@@ -304,10 +321,11 @@ function saveTo(key, snap) { if (!snap) return false; return Store.set(key, { me
 function currentSnap() { if (!engine) return null; if (T.snapFn) return T.snapFn(); return engine.snapshot(); }
 const CHN = ['序章', '第一章', '第二章', '第三章', '第四章', '終章'];
 function slotLabel(r) { if (!r) return '<b>尚無存檔</b>'; const m = r.meta, d = new Date(m.ts); return `<b>${CHN[m.ch] || ''}・第${m.day}日 ${SLOTS[m.slot]}</b>${esc(m.where || '')}<br><span style="opacity:.6">${d.getMonth() + 1}/${d.getDate()} ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}</span>`; }
-function startFrom(snap) {
+function startFrom(snap, opt) {
+  if (!(opt && opt.keepRB)) RB.length = 0;
   token++; const my = token;
   engine = new Game(DATA, makeIO(my), persist); engine.restore(snap);
-  T.log = []; T.auto = false; T.skip = false; setQuick();
+  T.log = []; T.auto = false; T.skip = false; T.toChoice = false; syncQuick();
   $('#mainmenu').classList.add('hidden'); show('#gmenu', false); show('#choices', false); show('#diarycard', false); show('#titlecard', false);
   const S = engine.S; setBg(S.display.bg || 'hub'); renderSprites(S.display.show || [], engine); if (S.display.bgm) Snd.play(S.display.bgm); updHud(); show('#hud', true);
   engine.run().catch(err => { console.error(err); notify('發生錯誤：' + err.message); });
@@ -315,12 +333,12 @@ function startFrom(snap) {
 function newGame(name, nick) {
   token++; const my = token;
   engine = new Game(DATA, makeIO(my), persist); engine.fresh(name, nick);
-  T.log = []; T.auto = false; T.skip = false; setQuick();
+  T.log = []; T.auto = false; T.skip = false; T.toChoice = false; RB.length = 0; buildQuick();
   $('#mainmenu').classList.add('hidden'); show('#namein', false);
   engine.run().catch(err => { console.error(err); notify('發生錯誤：' + err.message); });
 }
 function toTitle() {
-  token++; engine = null; T.snapFn = null;
+  token++; engine = null; T.snapFn = null; RB.length = 0; T.toChoice = false;
   ['#window', '#quick', '#hud', '#choices', '#hubpanel', '#gmenu', '#diarycard', '#titlecard', '#cg'].forEach(s => show(s, false));
   $('#sprites').innerHTML = ''; setWeather('');
   $('#mainmenu').classList.remove('hidden'); refreshTitle(); Snd.play('title');
@@ -328,12 +346,12 @@ function toTitle() {
 function refreshTitle() { $('#mm-cont').disabled = !latestSave(); }
 function latestSave() { let best = null; for (const k of Store.keys()) { if (!/^(slot|auto|quick)/.test(k)) continue; const r = Store.get(k); if (r && r.meta && (!best || r.meta.ts > best.meta.ts)) best = r; } return best; }
 // ---------------- game menu ----------------
-const TABS = [['rel', '關係'], ['note', '手帳'], ['diary', '日記'], ['mail', '信箱'], ['quote', '語錄'], ['log', '回顧'], ['save', '存檔'], ['load', '讀檔'], ['gallery', '圖鑑'], ['settings', '設定'], ['data', '匯入匯出'], ['credits', '製作人員'], ['back', '回選上一個選項'], ['title', '回標題']];
+const TABS = [['rel', '關係'], ['note', '手帳'], ['diary', '日記'], ['mail', '信箱'], ['quote', '語錄'], ['log', '回顧'], ['save', '存檔'], ['load', '讀檔'], ['gallery', '圖鑑'], ['settings', '設定'], ['data', '匯入匯出'], ['credits', '製作人員'], ['back', '上個選項'], ['title', '回標題']];
 function openGM(tab, fromTitle) {
   const nav = $('#gm-nav'); nav.innerHTML = '';
   const tabs = fromTitle ? TABS.filter(t => ['load', 'gallery', 'settings', 'data', 'credits'].includes(t[0])) : TABS;
   tabs.forEach(([k, n]) => { const b = el('button', '', n); b.dataset.k = k; b.onclick = e => { e.stopPropagation(); renderTab(k, fromTitle); }; nav.appendChild(b); });
-  show('#gmenu', true); renderTab(tab, fromTitle);
+  show('#gmenu', true); show('#quick', false); renderTab(tab, fromTitle);
 }
 function feelText(c) {
   const ch = engine.S.chars[c], f = DATA.feel[c]; if (!f) return '';
@@ -434,22 +452,63 @@ function renderTab(k, fromTitle) {
   } else if (k === 'credits') {
     C.innerHTML = `<h2>製作人員</h2><pre style="white-space:pre-wrap;font-family:inherit;font-size:21px;line-height:1.7">${esc(CREDITS)}</pre>`;
   } else if (k === 'back') {
-    if (!T.lastChoice) { notify('還沒有可以回去的選項。'); return; }
-    modal('回到上一個選項？', ['回去', '取消']).then(i => { if (i === 0) { show('#gmenu', false); startFrom(T.lastChoice); } });
+    show('#gmenu', false); prevChoice();
   } else if (k === 'title') {
     modal('回到標題畫面？沒存的進度會留在自動存檔裡。', ['回標題', '取消']).then(i => { if (i === 0) toTitle(); });
   }
 }
 let CREDITS = '';
 // ---------------- quick bar ----------------
-function setQuick() { document.querySelectorAll('#quick button').forEach(b => b.classList.toggle('on', (b.dataset.q === 'auto' && T.auto) || (b.dataset.q === 'skip' && T.skip))); }
+let RB = [];
+function rbPush(ch, snap) {
+  if (!snap) return;
+  RB.push({ snap, ch: !!ch });
+  if (RB.length > 150) RB.splice(0, RB.length - 150);
+  syncQuick();
+}
+function rollback() {
+  if (!engine || RB.length < 2) { notify('沒有可以回退的句子了。'); return; }
+  RB.pop(); const t = RB.pop(); startFrom(t.snap, { keepRB: true });
+}
+function prevChoice() {
+  if (!engine) return;
+  let j = -1;
+  for (let i = RB.length - 2; i >= 0; i--) if (RB[i].ch) { j = i; break; }
+  if (j >= 0) { const t = RB[j]; RB.length = j; startFrom(t.snap, { keepRB: true }); return; }
+  if (T.lastChoice) { startFrom(T.lastChoice, { keepRB: true }); return; }
+  notify('沒有可以返回的選項了。');
+}
+const QM_TOUCH = [['rollback', '回退'], ['prev', '上個選項'], ['skip', '快進'], ['tochoice', '到選項'], ['auto', '自動'], ['qsave', '快速存'], ['qload', '快速讀'], ['menu', '選單']];
+const QM_PC = [['rollback', '回退'], ['prev', '上個選項'], ['log', '歷史'], ['skip', '快進'], ['tochoice', '到下個選項'], ['auto', '自動'], ['qsave', '快速存'], ['qload', '快速讀'], ['menu', '選單']];
+function buildQuick() {
+  const q = $('#quick'); if (!q) return;
+  const set = V.touch ? QM_TOUCH : QM_PC;
+  q.innerHTML = set.map(([a, l]) => `<button type="button" data-q="${a}">${l}</button>`).join('');
+  q.querySelectorAll('button').forEach(b => b.onclick = e => { e.stopPropagation(); Snd.unlock(); quickAct(b.dataset.q); });
+  syncQuick();
+}
+function syncQuick() {
+  const q = $('#quick'); if (!q) return;
+  q.querySelectorAll('button').forEach(b => {
+    const a = b.dataset.q;
+    b.classList.toggle('on', (a === 'auto' && T.auto) || (a === 'skip' && T.skip && !T.toChoice) || (a === 'tochoice' && T.skip && T.toChoice));
+    if (a === 'qload') b.disabled = !Store.get('quick');
+    if (a === 'rollback') b.disabled = RB.length < 2;
+  });
+}
+function setQuick() { syncQuick(); }
 function quickAct(q) {
-  if (q === 'auto') { T.auto = !T.auto; T.skip = false; }
-  else if (q === 'skip') { T.skip = !T.skip; T.auto = false; }
-  else if (q === 'save') { if (saveTo('quick', currentSnap())) notify('已快速存檔。'); }
+  if (!engine) return;
+  if (q === 'rollback') { rollback(); return; }
+  if (q === 'prev') { prevChoice(); return; }
+  if (q === 'tochoice') { T.toChoice = true; T.skip = true; T.auto = false; syncQuick(); return; }
+  if (q === 'auto') { T.auto = !T.auto; T.skip = false; T.toChoice = false; }
+  else if (q === 'skip') { T.skip = !T.skip; T.auto = false; if (!T.skip) T.toChoice = false; }
+  else if (q === 'qsave' || q === 'save') { if (saveTo('quick', currentSnap())) notify('已快速存檔。'); }
+  else if (q === 'qload') { const r = Store.get('quick'); if (r && r.snap) startFrom(r.snap); else notify('還沒有快速存檔。'); }
   else if (q === 'log') openGM('log');
   else if (q === 'menu') openGM('rel');
-  setQuick();
+  syncQuick();
 }
 // ---------------- boot ----------------
 async function boot() {
@@ -479,10 +538,10 @@ async function boot() {
   });
   $('#ni-ok').onclick = e => { e.stopPropagation(); newGame($('#ni-name').value.trim() || '亞思', $('#ni-nick').value.trim() || '亞希'); };
   $('#ni-back').onclick = e => { e.stopPropagation(); show('#namein', false); };
-  $('#gm-return').onclick = e => { e.stopPropagation(); show('#gmenu', false); if (!engine) refreshTitle(); };
-  $('#btn-menu').onclick = e => { e.stopPropagation(); openGM('rel'); };
-  $('#btn-mail').onclick = e => { e.stopPropagation(); openGM('mail'); };
-  document.querySelectorAll('#quick button').forEach(b => b.onclick = e => { e.stopPropagation(); quickAct(b.dataset.q); });
+  $('#gm-return').onclick = e => { e.stopPropagation(); show('#gmenu', false); if (engine) { const onHub = !$('#hubpanel').classList.contains('hidden'); show('#quick', !onHub); if (!onHub) syncQuick(); } else refreshTitle(); };
+  const bm = $('#btn-menu'); if (bm) bm.onclick = e => { e.stopPropagation(); openGM('rel'); };
+  const bmail = $('#btn-mail'); if (bmail) bmail.onclick = e => { e.stopPropagation(); openGM('mail'); };
+  buildQuick();
   $('#mainmenu').addEventListener('pointerdown', () => { Snd.unlock(); Snd.play('title'); });
   const bindBgm = id => { const b = $(id); if (b) b.onclick = e => { e.stopPropagation(); Snd.unlock(); Snd.toggle(); }; };
   bindBgm('#btn-bgm'); bindBgm('#mm-bgm');

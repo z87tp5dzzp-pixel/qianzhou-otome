@@ -122,7 +122,10 @@ class Game {
         if (who && this.D.chars[who]) who = this.charName(who);
         who = who ? this.sub(who) : '';
         this.lastSay = { who, text: this.sub(op[2]), kind: op[3] };
-        await this.io.say(this.lastSay, () => { fr.pc--; return this.snapshot(); });
+        const pre = this.snapshot();
+        const frs = pre.stack[pre.stack.length - 1];
+        if (frs) frs.pc = Math.max(0, (frs.pc || 1) - 1);
+        await this.io.say(this.lastSay, () => pre);
         break; }
       case 'jmp': fr.pc = op[1]; break;
       case 'jmpf': if (!this.cond(op[1])) fr.pc = op[2]; break;
