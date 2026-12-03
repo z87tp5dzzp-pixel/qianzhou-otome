@@ -21,7 +21,7 @@ button { font:inherit; color:inherit; background:none; border:0; padding:0; curs
 .spr { position:absolute; bottom:0; width:360px; height:640px; transition:opacity .4s, left .4s; }
 .spr .sil { position:absolute; inset:0; }
 .spr .nm { position:absolute; left:50%; top:120px; transform:translateX(-50%); writing-mode:vertical-rl; font-family:var(--serif); font-size:34px; letter-spacing:.4em; color:rgba(255,255,255,.55); text-shadow:0 0 12px rgba(0,0,0,.4); }
-.spr img { position:absolute; bottom:0; left:50%; transform:translateX(-50%); height:100%; }
+.spr img { position:absolute; bottom:0; left:50%; transform:translateX(-50%); height:100%; width:auto; max-width:100%; object-fit:contain; pointer-events:none; }
 #cg { position:absolute; inset:0; display:flex; align-items:center; justify-content:center; }
 #cg .cgph { width:1000px; height:560px; border:1px solid rgba(255,255,255,.25); background:linear-gradient(160deg,rgba(255,255,255,.08),rgba(255,255,255,.02)); display:flex; flex-direction:column; align-items:center; justify-content:center; text-align:center; font-family:var(--serif); }
 #cg .cgph b { font-size:22px; letter-spacing:.4em; opacity:.5; font-weight:normal; }

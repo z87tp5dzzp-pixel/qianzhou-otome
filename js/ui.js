@@ -153,11 +153,14 @@ function silSVG(color) {
 function renderSprites(list, g) {
   const box = $('#sprites'); box.innerHTML = '';
   const n = list.length; const pos = n === 1 ? [460] : n === 2 ? [250, 670] : [110, 460, 810];
+  const ch = (ASSETS && ASSETS.ch) || {};
   list.forEach(([c, pose], i) => {
-    const d = DATA.chars[c]; if (!d) return;
-    const s = el('div', 'spr'); s.style.left = pos[i] + 'px';
+    const d = DATA.chars[c];
     const key = c + (pose ? '_' + pose : '');
-    if (ASSETS.ch[key] || ASSETS.ch[c]) s.innerHTML = `<img src="img/ch/${ASSETS.ch[key] ? key : c}.webp" alt="">`;
+    const file = ch[key] || ch[c];
+    if (!d && !file) return;
+    const s = el('div', 'spr'); s.style.left = pos[i] + 'px';
+    if (file) s.innerHTML = `<img src="img/ch/${file}" alt="">`;
     else s.innerHTML = `<div class="sil">${silSVG(d.color)}</div><div class="nm">${esc(g ? g.charName(c) : d.n)}</div>`;
     box.appendChild(s);
   });
