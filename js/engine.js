@@ -671,7 +671,7 @@ class Game {
     // 1 forced bad endings
     for (const b of D.endings.filter(e => e.kind === 'bad' && e.flag)) if (F[b.flag]) { id = b.id; break; }
     // 2 cass
-    if (!id && F.cass_unlocked && this.full('cass') && F.cass_route_ok) id = 'solo_cass';
+    if (!id && F.cass_unlocked && this.full('cass') && F.cass_route_ok && vis.filter(o => o !== 'cass').every(o => !this.steady(o) || F['parted_' + o])) id = 'solo_cass';
     // 3 harem
     if (!id && PUBLIC.every(c => this.full(c)) && F.public_conflict_resolved && F.cut_power_sealed) id = 'harem';
     // 4/5 combos: choose the largest satisfied with highest pair sum
