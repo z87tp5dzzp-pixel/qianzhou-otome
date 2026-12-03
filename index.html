@@ -12,7 +12,7 @@
 <link rel="apple-touch-icon" href="icons/icon-180.png">
 <link rel="icon" href="icons/icon-192.png">
 <link rel="manifest" href="manifest.json">
-<link rel="stylesheet" href="style.css?v=202612031342">
+<link rel="stylesheet" href="style.css?v=202612031447">
 </head>
 <body>
 <div id="frame"><div id="safe"></div>
@@ -25,6 +25,7 @@
   </div>
   <div id="hud" class="hidden">
     <div id="datechip"></div>
+    <button type="button" id="btn-skip-pro" class="hidden">跳過序章</button>
     <i id="mailbadge"></i>
   </div>
   <div id="window" class="hidden">
@@ -50,8 +51,6 @@
       <button data-m="credits">製作人員</button>
     </div>
     <div class="mm-ver" id="mm-ver"></div>
-    <div class="mm-tap" id="mm-tap">輕觸畫面開始音樂。iPhone 請先關閉靜音。</div>
-    <button type="button" class="mm-bgm" id="mm-bgm">音樂關</button>
   </div>
 
   <div id="namein" class="hidden">
@@ -60,7 +59,8 @@
       <label>名字 <input id="ni-name" maxlength="8" value="亞思"></label>
       <label>暱稱 <input id="ni-nick" maxlength="8" value="亞希"></label>
       <div class="ni-note">邊境暮井，二十一歲。這一年，妳會走進帝都的學院，自己決定要把時間給誰。</div>
-      <div class="ni-btns"><button id="ni-ok">就這樣</button><button id="ni-back">返回</button></div>
+      <div class="ni-note ni-skip-note">也可以跳過序章，從入學那天開始。</div>
+      <div class="ni-btns"><button id="ni-ok">就這樣</button><button type="button" id="ni-skip">跳過序章</button><button id="ni-back">返回</button></div>
     </div>
   </div>
 
@@ -75,8 +75,10 @@
 </div>
 <div id="rotate">將手機橫放，畫面會更大</div>
 </div>
-<script>window.QZ_VER="202612031342";</script>
-<script src="js/engine.js?v=202612031342"></script>
-<script src="js/ui.js?v=202612031342"></script>
+<audio id="qz-bgm-0" autoplay playsinline webkit-playsinline loop preload="auto" src="audio/title.mp3"></audio>
+<audio id="qz-bgm-1" autoplay playsinline webkit-playsinline loop preload="auto"></audio>
+<script>window.QZ_VER="202612031447";</script>
+<script src="js/engine.js?v=202612031447"></script>
+<script src="js/ui.js?v=202612031447"></script>
 </body>
 </html>

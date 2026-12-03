@@ -30,6 +30,35 @@ class Game {
     };
     return this.S;
   }
+  // 跳過序章：套用不說謊的預設選擇，直接進入入學日
+  skipPrologue() {
+    const S = this.S;
+    if (!S) this.fresh();
+    const meet = (c, aff, trust) => {
+      const ch = S.chars[c];
+      ch.met = 1; ch.last = 3; ch.aff = aff; ch.trust = trust || 0;
+    };
+    meet('thane', 1, 0);
+    meet('joren', 4, 1);
+    meet('raph', 3, 1);
+    S.courage = 2;
+    S.flags.pro_listen = 1;
+    S.flags.elia_glimpse = 1;
+    S.flags.skipped_prologue = 1;
+    S.know.raph_records = 3;
+    S.done.pro_1 = 1; S.done.pro_2 = 1; S.done.pro_3 = 1;
+    S.day = 4; S.slot = 0; S.chapter = 0; S.phase = 'play';
+    S.wx = this.weatherFor ? this.weatherFor(4) : '晴';
+    S.stack = []; S.after = null; S.tmp = {};
+    S.display = { bg: 'capital', bgm: 'morning', show: [] };
+    S.diary = [
+      { d: 1, wx: '晴', lines: ['今天我覺醒了。有人不報名字要把我帶走，有人舉著燈跑了一整夜。我決定走有燈的那條路，自己走進都城。'], tail: '' },
+      { d: 2, wx: '晴', lines: ['塔裡沒有味道。他們說我是 S 級，很寶貴。寶貴是他們的詞。晚餐我還是想吃熱的。'], tail: '' },
+      { d: 3, wx: '晴', lines: ['明天開始上學。二十一歲上學。編進最難的隊伍。我決定不要覺得丟臉，決定自己看清楚這一切。'], tail: '' }
+    ];
+    if (this.P) this.P.cgs.thane_nightroad = 1;
+    return S;
+  }
   rnd() { const r = mulberry(this.S.seed)(); this.S.seed = (this.S.seed + 0x9E3779B9 + ((r * 1e9) | 0)) | 0; return r; }
   pick(arr) { return arr[Math.floor(this.rnd() * arr.length)]; }
   wpick(items, wf) { let tot = 0; const ws = items.map(x => { const w = Math.max(0, wf(x)); tot += w; return w; }); if (tot <= 0) return null; let r = this.rnd() * tot; for (let i = 0; i < items.length; i++) { r -= ws[i]; if (r <= 0) return items[i]; } return items[items.length - 1]; }

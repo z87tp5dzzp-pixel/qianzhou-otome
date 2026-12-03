@@ -15,8 +15,12 @@ const Store = {
 };
 let DATA = null, ASSETS = { bg: {}, ch: {}, cg: {} };
 const _savedSet = Store.get('settings') || {};
-const settings = Object.assign({ bgm: 0.6, mute: false, speed: 34, auto: 1.6, volMigrated: false }, _savedSet);
-if (!settings.volMigrated && Math.abs((+_savedSet.bgm || 0) - 0.35) < 0.001) { settings.bgm = 0.6; settings.volMigrated = true; }
+const settings = Object.assign({ bgm: 0.5, mute: false, speed: 34, auto: 1.6, volMigrated: false, audioFix: false }, _savedSet);
+if (!settings.audioFix) {
+  if (!settings.bgm || settings.bgm <= 0) settings.bgm = 0.5;
+  settings.mute = false;
+  settings.audioFix = true; saveSettings();
+}
 const persist = Object.assign({ endings: {}, cgs: {}, quotes: {}, seenScenes: {} }, Store.get('persist') || {});
 const saveSettings = () => Store.set('settings', settings);
 const savePersist = () => Store.set('persist', persist);
@@ -38,78 +42,103 @@ function fit() {
     buildQuick();
   }
 }
-// ---------------- audio (Web Audio gain; iOS ignores element.volume) ----------------
+// ---------------- audio: autoplay on load; if blocked, first gesture calls play() synchronously ----------------
 const Snd = {
-  ctx: null, els: [], gains: [], i: 0, url: null, unlocked: false, pending: null, wanted: null, tries: 0,
-  unlock() {
-    if (!this.unlocked) {
-      this.unlocked = true;
-      const AC = window.AudioContext || window.webkitAudioContext;
-      try { this.ctx = AC ? new AC() : null; } catch (e) { this.ctx = null; }
-      for (let k = 0; k < 2; k++) {
-        const a = new Audio();
-        a.loop = true; a.preload = 'auto'; a.playsInline = true;
-        try { a.setAttribute('playsinline', ''); a.setAttribute('webkit-playsinline', 'true'); } catch (e) {}
-        this.els.push(a);
-        if (this.ctx) {
-          try { const src = this.ctx.createMediaElementSource(a); const g = this.ctx.createGain(); g.gain.value = 0; src.connect(g).connect(this.ctx.destination); this.gains.push(g); }
-          catch (e) { this.gains.push(null); }
-        } else { a.volume = 0; this.gains.push(null); }
+  ctx: null, els: [], gains: [], wired: false, i: 0, url: null, wanted: null, armed: true,
+  makeEl(node) {
+    const a = node || new Audio();
+    a.loop = true; a.preload = 'auto'; a.playsInline = true; a.autoplay = true;
+    try { a.setAttribute('playsinline', ''); a.setAttribute('webkit-playsinline', 'true'); a.setAttribute('autoplay', ''); } catch (e) {}
+    a.volume = this.level();
+    return a;
+  },
+  init() {
+    if (this.els.length) return;
+    const a0 = this.makeEl(document.getElementById('qz-bgm-0'));
+    const a1 = this.makeEl(document.getElementById('qz-bgm-1'));
+    this.els = [a0, a1];
+    this.gains = [null, null];
+    if (!a0.src) a0.src = 'audio/title.mp3';
+  },
+  level() { return settings.mute ? 0 : Math.max(0, Math.min(1, settings.bgm || 0.5)); },
+  setGain(idx, to) {
+    const g = this.gains[idx], a = this.els[idx];
+    if (g && this.ctx) { const t0 = this.ctx.currentTime; g.gain.cancelScheduledValues(t0); g.gain.setValueAtTime(to, t0); }
+    if (a) a.volume = Math.max(0, Math.min(1, to));
+  },
+  // fromGesture: only then create/resume AudioContext. Load-time autoplay uses the element alone.
+  // play() and resume() are called synchronously. No await, no setTimeout.
+  unlock(fromGesture) {
+    this.init();
+    if (fromGesture) {
+      if (!this.ctx) {
+        const AC = window.AudioContext || window.webkitAudioContext;
+        try { this.ctx = AC ? new AC() : null; } catch (e) { this.ctx = null; }
+      }
+      if (this.ctx && this.ctx.state === 'suspended') { try { this.ctx.resume(); } catch (e) {} }
+      if (this.ctx && !this.wired) {
+        this.wired = true;
+        for (let k = 0; k < 2; k++) {
+          try {
+            const src = this.ctx.createMediaElementSource(this.els[k]);
+            const g = this.ctx.createGain();
+            g.gain.value = this.level();
+            src.connect(g).connect(this.ctx.destination);
+            this.gains[k] = g;
+          } catch (e) { this.gains[k] = this.gains[k] || null; }
+        }
       }
     }
-    if (this.ctx && this.ctx.state === 'suspended') { try { this.ctx.resume(); } catch (e) {} }
-    const hint = document.getElementById('mm-tap'); if (hint) hint.style.display = 'none';
-    const p = this.pending || this.wanted; this.pending = null; if (p) this.play(p);
-    this.syncBtn();
+    this.setGain(this.i, this.level());
+    const name = this.wanted || 'title';
+    const a = this.els[this.i];
+    const url = 'audio/' + name + '.mp3';
+    if (this.url !== url) { a.src = url; this.url = url; try { a.currentTime = 0; } catch (e) {} }
+    const pr = a.play();
+    if (pr && pr.then) {
+      pr.then(() => { this.disarm(); }).catch(() => {});
+    } else {
+      this.disarm();
+    }
   },
-  level() { return settings.mute ? 0 : Math.max(0, Math.min(1, settings.bgm)); },
-  ramp(idx, to, sec) {
-    const g = this.gains[idx], a = this.els[idx];
-    if (g && this.ctx) { const t0 = this.ctx.currentTime; g.gain.cancelScheduledValues(t0); g.gain.setValueAtTime(g.gain.value, t0); g.gain.linearRampToValueAtTime(to, t0 + sec); }
-    else if (a) { a.volume = Math.max(0, Math.min(1, to)); }
-  },
-  kick(a) {
-    if (!a) return;
-    this.tries = 0;
-    const go = () => {
-      const pr = a.play();
-      if (pr && pr.catch) pr.catch(() => {
-        this.tries += 1;
-        if (this.tries < 8) setTimeout(go, 180 * this.tries);
-      });
-    };
-    go();
+  disarm() {
+    if (!this.armed) return;
+    this.armed = false;
+    GESTURES.forEach(ev => document.removeEventListener(ev, onGesture, gestureOpts(ev)));
   },
   play(name) {
     if (!name) return;
     this.wanted = name;
-    if (!this.unlocked) { this.pending = name; return; }
-    if (this.ctx && this.ctx.state === 'suspended') { try { this.ctx.resume(); } catch (e) {} }
+    this.init();
     const url = 'audio/' + name + '.mp3';
-    if (this.url === url) { this.ramp(this.i, this.level(), 0.6); this.kick(this.els[this.i]); return; }
+    if (this.ctx && this.ctx.state === 'suspended') { try { this.ctx.resume(); } catch (e) {} }
+    if (this.url === url) {
+      this.setGain(this.i, this.level());
+      const pr = this.els[this.i].play();
+      if (pr && pr.then) pr.then(() => this.disarm()).catch(() => {});
+      return;
+    }
     const old = this.i, oldEl = this.els[old];
-    this.ramp(old, 0, 1.6); setTimeout(() => { if (this.i !== old) { try { oldEl.pause(); } catch (e) {} } }, 1800);
+    try { oldEl.pause(); } catch (e) {}
+    this.setGain(old, 0);
     this.i = 1 - old; this.url = url;
     const a = this.els[this.i]; a.src = url; try { a.currentTime = 0; } catch (e) {}
-    this.ramp(this.i, 0, 0.01);
-    this.kick(a);
-    setTimeout(() => this.ramp(this.i, this.level(), 1.8), 40);
+    this.setGain(this.i, this.level());
+    const pr = a.play();
+    if (pr && pr.then) pr.then(() => this.disarm()).catch(() => {});
   },
-  apply() { if (this.unlocked) this.ramp(this.i, this.level(), 0.35); this.syncBtn(); },
+  apply() { this.setGain(this.i, this.level()); },
   toggle() {
     settings.mute = !settings.mute; saveSettings();
-    this.unlock(); this.apply();
+    this.apply();
     if (!settings.mute && this.wanted) this.play(this.wanted);
-  },
-  syncBtn() {
-    const b = document.getElementById('btn-bgm');
-    const tbtn = document.getElementById('mm-bgm');
-    const on = this.unlocked && !settings.mute && this.level() > 0;
-    const lab = on ? '音樂開' : '音樂關';
-    if (b) { b.textContent = lab; b.classList.toggle('off', !on); }
-    if (tbtn) { tbtn.textContent = lab; tbtn.classList.toggle('off', !on); }
   }
 };
+const GESTURES = ['touchstart', 'touchend', 'pointerdown', 'click', 'keydown'];
+function gestureOpts(ev) { return ev.indexOf('touch') === 0 ? { capture: true, passive: true } : true; }
+function onGesture() {
+  Snd.unlock(true);
+}
 // ---------------- placeholders (formal art pending style approval) ----------------
 const BGPAL = {
   hall: ['#c9c2b4', '#8d8a86', '#4b4d58'], arena: ['#d8c7a2', '#a38e6c', '#5b5048'], under: ['#56535a', '#34333b', '#1c1c22'], green: ['#cfe0c6', '#86a78a', '#3f5a4b'],
@@ -181,7 +210,7 @@ const T = { mode: '', auto: false, skip: false, toChoice: false, log: [], snapFn
 const dead = () => new Promise(() => {});
 function show(id, on) { $(id).classList.toggle('hidden', !on); }
 function clockText() { const S = engine.S; const wk = (S.day - 4 + 700) % 7; const f = engine.festival(); return `第${S.day}日・週${WEEK[wk]}・${SLOTS[S.slot]}<em>${S.wx}${f ? '・' + f.n : ''}${engine.examWeek() ? '・考核週' : ''}</em>`; }
-function updHud() { if (!engine) return; $('#datechip').innerHTML = clockText(); $('#mailbadge').classList.toggle('on', engine.S.letters.some(l => !l.read)); setWeather(engine.S.wx); Snd.syncBtn(); }
+function updHud() { if (!engine) return; $('#datechip').innerHTML = clockText(); $('#mailbadge').classList.toggle('on', engine.S.letters.some(l => !l.read)); setWeather(engine.S.wx); const sp = $('#btn-skip-pro'); if (sp) { const showSkip = engine.S.day < 4 && !engine.S.flags.skipped_prologue && !engine.S.done.ch1_enroll; show('#btn-skip-pro', showSkip); } }
 function waitTap(target) {
   return new Promise(res => {
     const h = e => { if (e.target.closest('#quick,#hud,#gmenu,#modal,button')) return; e.preventDefault && e.preventDefault(); document.removeEventListener('pointerup', h, true); res(); };
@@ -346,12 +375,20 @@ function startFrom(snap, opt) {
   const S = engine.S; setBg(S.display.bg || 'hub'); renderSprites(S.display.show || [], engine); if (S.display.bgm) Snd.play(S.display.bgm); updHud(); show('#hud', true);
   engine.run().catch(err => { console.error(err); notify('發生錯誤：' + err.message); });
 }
-function newGame(name, nick) {
+function newGame(name, nick, skip) {
   token++; const my = token;
   engine = new Game(DATA, makeIO(my), persist); engine.fresh(name, nick);
+  if (skip) engine.skipPrologue();
   T.log = []; T.auto = false; T.skip = false; T.toChoice = false; RB.length = 0; buildQuick();
   $('#mainmenu').classList.add('hidden'); show('#namein', false);
+  if (skip) { const S = engine.S; setBg(S.display.bg || 'capital'); if (S.display.bgm) Snd.play(S.display.bgm); updHud(); show('#hud', true); }
   engine.run().catch(err => { console.error(err); notify('發生錯誤：' + err.message); });
+}
+function skipPrologueNow() {
+  if (!engine || engine.S.flags.skipped_prologue || engine.S.day >= 4) return;
+  engine.skipPrologue();
+  show("#cg", false); show("#choices", false); show("#window", false); show("#titlecard", false);
+  startFrom(engine.snapshot());
 }
 function toTitle() {
   token++; engine = null; T.snapFn = null; RB.length = 0; T.toChoice = false;
@@ -476,7 +513,7 @@ function renderTab(k, fromTitle) {
     r2.querySelector('button').onclick = e => { e.stopPropagation(); settings.mute = !settings.mute; Snd.apply(); saveSettings(); renderTab('settings', fromTitle); };
     const r3 = row('文字速度', `<input type="range" min="0" max="65" value="${settings.speed}">`); r3.querySelector('input').oninput = e => { settings.speed = +e.target.value; saveSettings(); };
     const r4 = row('自動播放間隔', `<input type="range" min="5" max="30" value="${Math.round(settings.auto * 10)}">`); r4.querySelector('input').oninput = e => { settings.auto = e.target.value / 10; saveSettings(); };
-    C.insertAdjacentHTML('beforeend', '<p style="opacity:.6;font-size:20px;line-height:1.55">音樂預設大約六成音量。畫面右上角也有「音樂開／關」。<br>iPhone 請先把側邊開關或動作按鈕切到有聲——靜音時，Safari 和加到主畫面的 App 都不會出聲。實體音量鍵也會一起影響。</p>');
+    C.insertAdjacentHTML('beforeend', '<p style="opacity:.6;font-size:20px;line-height:1.55">音樂預設一半音量，進遊戲後會自動播放。iPhone 若仍聽不到，請把側邊開關或動作按鈕切到有聲，實體音量鍵也要開著。</p>');
   } else if (k === 'data') {
     C.innerHTML = '<h2>匯入／匯出存檔</h2><p style="font-size:21px;opacity:.75">換瀏覽器或換手機時用。按「匯出」後，把下面整段文字複製起來，也可以存到備忘錄；到新的地方按「匯入」，貼上即可。</p>';
     const ta = el('textarea'); C.appendChild(ta);
@@ -520,7 +557,7 @@ function buildQuick() {
   const q = $('#quick'); if (!q) return;
   const set = V.touch ? QM_TOUCH : QM_PC;
   q.innerHTML = set.map(([a, l]) => `<button type="button" data-q="${a}">${l}</button>`).join('');
-  q.querySelectorAll('button').forEach(b => b.onclick = e => { e.stopPropagation(); Snd.unlock(); quickAct(b.dataset.q); });
+  q.querySelectorAll('button').forEach(b => b.onclick = e => { e.stopPropagation(); Snd.unlock(true); quickAct(b.dataset.q); });
   syncQuick();
 }
 function syncQuick() {
@@ -549,14 +586,13 @@ function quickAct(q) {
 // ---------------- boot ----------------
 async function boot() {
   fit(); addEventListener('resize', fit); addEventListener('orientationchange', () => setTimeout(fit, 300));
-  const armAudio = ev => { Snd.unlock(); };
-  document.addEventListener('touchstart', armAudio, { passive: true });
-  document.addEventListener('touchend', armAudio, { passive: true });
-  document.addEventListener('pointerdown', armAudio);
-  document.addEventListener('click', armAudio);
+  Snd.init();
+  Snd.wanted = 'title';
+  Snd.unlock();
+  GESTURES.forEach(ev => document.addEventListener(ev, onGesture, gestureOpts(ev)));
   document.addEventListener('visibilitychange', () => {
     if (document.hidden) return;
-    Snd.unlock();
+    if (Snd.ctx && Snd.ctx.state === 'suspended') { try { Snd.ctx.resume(); } catch (e) {} }
     if (Snd.wanted) Snd.play(Snd.wanted);
   });
   const v = window.QZ_VER || '';
@@ -567,24 +603,27 @@ async function boot() {
   ]);
   DATA = d; if (a) ASSETS = Object.assign(ASSETS, a); CREDITS = cr;
   $('#mm-ver').textContent = '第一版 ' + (document.querySelector('link[rel=stylesheet]').href.split('v=')[1] || '');
-  document.querySelectorAll('#mm-nav button').forEach(b => b.onclick = e => { e.stopPropagation(); Snd.unlock(); const m = b.dataset.m;
+  document.querySelectorAll('#mm-nav button').forEach(b => b.onclick = e => { e.stopPropagation(); Snd.unlock(true); const m = b.dataset.m;
     if (m === 'new') { show('#namein', true); }
     else if (m === 'cont') { const r = latestSave(); if (r) startFrom(r.snap); }
     else openGM(m, true);
   });
-  $('#ni-ok').onclick = e => { e.stopPropagation(); newGame($('#ni-name').value.trim() || '亞思', $('#ni-nick').value.trim() || '亞希'); };
+  $('#ni-ok').onclick = e => { e.stopPropagation(); Snd.unlock(true); newGame($('#ni-name').value.trim() || '亞思', $('#ni-nick').value.trim() || '亞希'); };
+  const niSkip = $('#ni-skip'); if (niSkip) niSkip.onclick = e => { e.stopPropagation(); Snd.unlock(true); newGame($('#ni-name').value.trim() || '亞思', $('#ni-nick').value.trim() || '亞希', true); };
+  const bskip = $('#btn-skip-pro'); if (bskip) bskip.onclick = e => { e.stopPropagation(); Snd.unlock(true); skipPrologueNow(); };
   $('#ni-back').onclick = e => { e.stopPropagation(); show('#namein', false); };
   $('#gm-return').onclick = e => { e.stopPropagation(); show('#gmenu', false); if (engine) { const onHub = !$('#hubpanel').classList.contains('hidden'); show('#quick', !onHub); if (!onHub) syncQuick(); } else refreshTitle(); };
   const bm = $('#btn-menu'); if (bm) bm.onclick = e => { e.stopPropagation(); openGM('rel'); };
   const bmail = $('#btn-mail'); if (bmail) bmail.onclick = e => { e.stopPropagation(); openGM('mail'); };
   buildQuick();
-  $('#mainmenu').addEventListener('pointerdown', () => { Snd.unlock(); Snd.play('title'); });
-  const bindBgm = id => { const b = $(id); if (b) b.onclick = e => { e.stopPropagation(); Snd.unlock(); Snd.toggle(); }; };
-  bindBgm('#btn-bgm'); bindBgm('#mm-bgm');
-  refreshTitle(); Snd.play('title'); Snd.syncBtn();
+  refreshTitle(); Snd.play('title');
   $('#boot').remove();
   if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('service-worker.js').catch(() => {});
   window.__QZ = { get engine() { return engine; }, T, startFrom, newGame, Store };
 }
+function tryAutoplay() { Snd.init(); Snd.wanted = Snd.wanted || 'title'; Snd.unlock(); }
+tryAutoplay();
+if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', tryAutoplay);
+else tryAutoplay();
 boot().catch(e => { $('#boot').innerHTML = '載入失敗<small>' + esc(e.message) + '</small>'; });
 })();
