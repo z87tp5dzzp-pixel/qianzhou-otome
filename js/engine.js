@@ -149,7 +149,7 @@ class Game {
       case 'bgm': S.display.bgm = op[1]; this.io.bgm && this.io.bgm(op[1]); break;
       case 'show': S.display.show = S.display.show.filter(x => x[0] !== op[1]).concat([[op[1], op[2]]]).slice(-3); this.io.show && this.io.show(S.display.show, this); break;
       case 'hide': S.display.show = op[1] === 'all' ? [] : S.display.show.filter(x => x[0] !== op[1]); this.io.show && this.io.show(S.display.show, this); break;
-      case 'cg': this.P.cgs[op[1]] = 1; this.io.cg && await this.io.cg(op[1], op[2]); break;
+      case 'cg': if (op[1] && op[1] !== 'none') this.P.cgs[op[1]] = 1; if (this.io.cg) await this.io.cg(op[1] === 'none' ? '' : op[1], op[2]); break;
       case 'title': this.io.title && await this.io.title(this.sub(op[1])); break;
       case 'time': S.day = op[1]; S.slot = op[2]; this.io.clock && this.io.clock(this); break;
       case 'meet': S.chars[op[1]].met = 1; S.chars[op[1]].last = S.day; break;

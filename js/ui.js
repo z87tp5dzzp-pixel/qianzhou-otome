@@ -122,17 +122,29 @@ const BGPAL = {
 };
 const BGNAME = { room: '宿舍房間', mujing: '暮井', capital: '帝都阿爾特', road: '夜路', cart: '馬車', lantern: '入學燈會', hub: '緘律學院', black: '' };
 function slotTint() { const s = engine && engine.S; if (!s) return ''; return s.slot === 2 ? 'linear-gradient(180deg, rgba(10,14,32,.55), rgba(10,14,32,.35)),' : s.slot === 1 ? 'linear-gradient(180deg, rgba(255,200,140,.10), rgba(255,180,120,.06)),' : ''; }
+function bgFile(id) {
+  const a = ASSETS && ASSETS.bg;
+  if (!a) return null;
+  const aliases = { room: 'dorm' };
+  const key = a[id] || a[id + '-night'] ? id : (aliases[id] || id);
+  const slot = engine && engine.S && engine.S.slot;
+  if (slot === 2 && a[key + '-night']) return a[key + '-night'];
+  return a[key] || null;
+}
 function setBg(id) {
   const b = $('#bg');
-  const real = ASSETS.bg[id];
   b.innerHTML = '';
-  if (real) { b.style.background = `url(img/bg/${id}.webp) center/cover`; return; }
+  const file = bgFile(id);
+  const night = engine && engine.S && engine.S.slot === 2 && !['star', 'road', 'mujing', 'black', 'under', 'mist'].includes(id);
+  if (file) {
+    const overlay = (night && !(ASSETS.bg && ASSETS.bg[id + '-night'])) ? 'linear-gradient(180deg, rgba(8,12,30,.45), rgba(8,12,30,.28)),' : '';
+    b.style.background = overlay + 'url("img/bg/' + file + '") center/cover no-repeat';
+    return;
+  }
   const p = BGPAL[id] || BGPAL.hub;
-  const night = engine && engine.S && engine.S.slot === 2 && !['star', 'road', 'mujing', 'black', 'under'].includes(id);
-  b.style.background = `${night ? 'linear-gradient(180deg, rgba(8,12,30,.62), rgba(8,12,30,.45)),' : slotTint()} radial-gradient(ellipse at 30% 20%, ${p[0]}, transparent 60%), linear-gradient(180deg, ${p[0]} 0%, ${p[1]} 55%, ${p[2]} 100%)`;
+  b.style.background = (night ? 'linear-gradient(180deg, rgba(8,12,30,.62), rgba(8,12,30,.45)),' : slotTint()) + 'radial-gradient(ellipse at 30% 20%, ' + p[0] + ', transparent 60%), linear-gradient(180deg, ' + p[0] + ' 0%, ' + p[1] + ' 55%, ' + p[2] + ' 100%)';
   const nm = (DATA.locs[id] && DATA.locs[id].n) || BGNAME[id] || '';
   if (nm) b.appendChild(el('div', 'ph-name', esc(nm)));
-  // soft architectural hints: vertical light bars
   const art = el('div', 'ph-art'); art.style.background = 'repeating-linear-gradient(90deg, transparent 0 140px, rgba(255,255,255,.035) 140px 146px)'; b.appendChild(art);
 }
 function silSVG(color) {
@@ -222,8 +234,9 @@ function makeIO(my) {
     async cg(id, cap) {
       if (!alive()) return dead();
       const c = $('#cg');
-      if (id === 'none') { c.classList.add('hidden'); c.innerHTML = ''; return; }
-      c.innerHTML = ASSETS.cg[id] ? `<img src="img/cg/${id}.webp" style="width:100%;height:100%;object-fit:cover">` : `<div class="cgph"><b>CG・${esc(id)}</b><div>${esc(cap || '')}</div><b style="font-size:16px;margin-top:20px">正式畫風確定後再補上</b></div>`;
+      if (!id || id === 'none') { c.classList.add('hidden'); c.innerHTML = ''; return; }
+      const file = typeof ASSETS.cg[id] === 'string' ? ASSETS.cg[id] : (ASSETS.cg[id] && ASSETS.cg[id].file);
+      c.innerHTML = file ? `<img src="img/cg/${file}" alt="" style="width:100%;height:100%;object-fit:cover">` : `<div class="cgph"><b>CG</b><div>${esc(cap || '')}</div></div>`;
       c.classList.remove('hidden'); savePersist();
     },
     async title(t) {
@@ -430,7 +443,27 @@ function renderTab(k, fromTitle) {
       C.insertAdjacentHTML('beforeend', `<h4>${gn}　${got}／${uniq.length}</h4>`);
       const g = el('div', 'gal'); uniq.forEach(e => g.appendChild(el('div', persist.endings[e.id] ? 'on' : 'off', persist.endings[e.id] ? esc(e.title) : '？？？'))); C.appendChild(g);
     });
-    const cgs = Object.keys(persist.cgs); C.insertAdjacentHTML('beforeend', `<h4>CG　已看過 ${cgs.length} 張</h4><div style="opacity:.6;font-size:20px">正式畫風確認後，看過的場景會在這裡補上圖。</div>`);
+        const catalog = Object.keys(ASSETS.cg || {});
+    const seen = catalog.filter(id => persist.cgs[id]);
+    const extra = Object.keys(persist.cgs).filter(id => id && id !== 'none' && !catalog.includes(id));
+    const all = catalog.concat(extra);
+    C.insertAdjacentHTML('beforeend', `<h4>CG　已看過 ${seen.length}${all.length ? '／' + all.length : ''} 張</h4>`);
+    const wrap = el('div', 'cg-gal');
+    all.forEach(id => {
+      const on = !!persist.cgs[id];
+      const file = typeof ASSETS.cg[id] === 'string' ? ASSETS.cg[id] : (ASSETS.cg[id] && ASSETS.cg[id].file);
+      const title = (ASSETS.cgTitle && ASSETS.cgTitle[id]) || '';
+      const card = el('div', 'cg-card' + (on ? ' on' : ''));
+      if (on && file) {
+        const im = document.createElement('img'); im.src = 'img/cg/' + file; im.alt = title; card.appendChild(im);
+        if (title) card.appendChild(el('div', 'cg-cap', esc(title)));
+      } else {
+        card.appendChild(el('div', 'cg-cap', '？？？'));
+      }
+      wrap.appendChild(card);
+    });
+    if (all.length) C.appendChild(wrap);
+    else C.insertAdjacentHTML('beforeend', '<div style="opacity:.6;font-size:20px">還沒有看過的圖。</div>');
   } else if (k === 'settings') {
     C.innerHTML = '<h2>設定</h2>';
     const row = (lab, html) => { const r = el('div', 'set-row', `<span style="width:200px">${lab}</span>${html}`); C.appendChild(r); return r; };

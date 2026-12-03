@@ -192,3 +192,9 @@ button { font:inherit; color:inherit; background:none; border:0; padding:0; curs
   #quick button { font-size:19px; padding:8px 14px 6px; }
   .md-btns button { min-height:56px; min-width:100px; padding:10px 28px; }
 }
+
+.cg-gal { display:flex; flex-wrap:wrap; gap:16px; margin:12px 8px 24px; }
+.cg-card { width:220px; background:rgba(10,10,18,.7); border:1px solid rgba(168,166,162,.25); overflow:hidden; }
+.cg-card img { display:block; width:100%; height:124px; object-fit:cover; }
+.cg-card .cg-cap { padding:8px 10px 10px; font-size:18px; letter-spacing:.08em; color:#d8d1bf; text-align:center; }
+.cg-card:not(.on) { min-height:124px; display:flex; align-items:center; justify-content:center; color:#8a8884; }
