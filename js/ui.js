@@ -16,13 +16,13 @@ const Store = {
 let DATA = null, ASSETS = { bg: {}, ch: {}, cg: {} };
 const _savedSet = Store.get('settings') || {};
 const settings = Object.assign({ bgm: 0.5, mute: false, speed: 34, auto: 1.6, volMigrated: false, audioFix: false }, _savedSet);
+const saveSettings = () => Store.set('settings', settings);
 if (!settings.audioFix) {
   if (!settings.bgm || settings.bgm <= 0) settings.bgm = 0.5;
   settings.mute = false;
   settings.audioFix = true; saveSettings();
 }
 const persist = Object.assign({ endings: {}, cgs: {}, quotes: {}, seenScenes: {} }, Store.get('persist') || {});
-const saveSettings = () => Store.set('settings', settings);
 const savePersist = () => Store.set('persist', persist);
 // ---------------- layout: fixed 1280×720 stage, scaled + letterboxed ----------------
 const V = { small: false, touch: false, scale: 1 };
