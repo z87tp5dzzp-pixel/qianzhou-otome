@@ -12,7 +12,7 @@
 <link rel="apple-touch-icon" href="icons/icon-180.png">
 <link rel="icon" href="icons/icon-192.png">
 <link rel="manifest" href="manifest.json">
-<link rel="stylesheet" href="style.css?v=202612052023">
+<link rel="stylesheet" href="style.css?v=202612052025">
 </head>
 <body>
 <div id="frame"><div id="safe"></div>
@@ -77,8 +77,23 @@
 </div>
 <audio id="qz-bgm-0" autoplay playsinline webkit-playsinline loop preload="auto" src="audio/title.mp3"></audio>
 <audio id="qz-bgm-1" autoplay playsinline webkit-playsinline loop preload="auto"></audio>
-<script>window.QZ_VER="202612052023";</script>
-<script src="js/engine.js?v=202612052023"></script>
-<script src="js/ui.js?v=202612052023"></script>
+<script>window.QZ_VER="202612052025";
+(function(){
+  function showErr(m){var b=document.getElementById('boot');if(b)b.innerHTML='淺晝<small>載入失敗：'+String(m).replace(/[<>&]/g,'')+'</small>';}
+  window.addEventListener('error',function(e){showErr(e.message||'error');});
+  window.addEventListener('unhandledrejection',function(e){showErr((e.reason&&e.reason.message)||'error');});
+  setTimeout(function(){
+    if(!document.getElementById('boot'))return;
+    var k='qz1_reloaded_'+window.QZ_VER;
+    try{if(sessionStorage.getItem(k)){showErr('請關閉分頁後重開');return;}sessionStorage.setItem(k,'1');}catch(e){}
+    var p=[];
+    try{if(navigator.serviceWorker)p.push(navigator.serviceWorker.getRegistrations().then(function(rs){return Promise.all(rs.map(function(r){return r.unregister();}));}));}catch(e){}
+    try{if(window.caches)p.push(caches.keys().then(function(ks){return Promise.all(ks.filter(function(x){return x.indexOf('qz1-')===0;}).map(function(x){return caches.delete(x);}));}));}catch(e){}
+    Promise.all(p).catch(function(){}).then(function(){location.replace(location.pathname+'?r='+Date.now());});
+  },8000);
+})();
+</script>
+<script src="js/engine.js?v=202612052025"></script>
+<script src="js/ui.js?v=202612052025"></script>
 </body>
 </html>
