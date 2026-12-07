@@ -136,6 +136,8 @@ class Game {
   // ---------- script interpreter ----------
   push(scene, ctx) {
     if (!this.D.scenes[scene]) { this.io.error && this.io.error('missing scene ' + scene); return; }
+    // a new top-level scene starts with a clean stage: no leftover men, no leftover CG
+    if (!this.S.stack.length) this.clearStage();
     this.S.stack.push({ sc: scene, pc: 0 });
     this.P.seenScenes[scene] = 1;
   }
@@ -147,6 +149,7 @@ class Game {
     fr.pc++;
     switch (op[0]) {
       case 'say': {
+        this.stageFor(op);
         let who = op[1];
         if (who && this.D.chars[who]) who = this.charName(who);
         who = who ? this.sub(who) : '';
@@ -174,13 +177,21 @@ class Game {
         this.applyEff(o.e);
         fr.pc = o.to; break; }
       case 'eff': this.applyEff(op[1]); break;
-      case 'bg': S.display.bg = op[1]; this.io.bg && await this.io.bg(op[1]); break;
+      case 'bg': {
+        // a location change ends the CG and clears the stage; whoever is here gets shown again
+        S.display.bg = op[1]; S.display.show = []; S.display.focus = ''; S.display.auto = {}; S.display.seen = {};
+        if (S.display.cg) { S.display.cg = null; this.io.cg && await this.io.cg('', ''); }
+        this.io.bg && await this.io.bg(op[1]); this.io.show && this.io.show([], this); break; }
       case 'bgm': S.display.bgm = op[1]; this.io.bgm && this.io.bgm(op[1]); break;
-      case 'show': S.display.show = S.display.show.filter(x => x[0] !== op[1]).concat([[op[1], op[2]]]).slice(-3); this.io.show && this.io.show(S.display.show, this); break;
-      case 'hide': S.display.show = op[1] === 'all' ? [] : S.display.show.filter(x => x[0] !== op[1]); this.io.show && this.io.show(S.display.show, this); break;
-      case 'cg': if (op[1] && op[1] !== 'none') this.P.cgs[op[1]] = 1; if (this.io.cg) await this.io.cg(op[1] === 'none' ? '' : op[1], op[2]); break;
+      case 'show': { const sh = S.display.show; const i = sh.findIndex(x => x[0] === op[1]);
+        if (i >= 0) sh[i] = [op[1], op[2]]; else { sh.push([op[1], op[2]]); if (sh.length > 3) sh.shift(); }
+        if (S.display.auto) delete S.display.auto[op[1]];
+        if (S.display.seen) delete S.display.seen[op[1]];
+        this.io.show && this.io.show(S.display.show, this); break; }
+      case 'hide': S.display.show = op[1] === 'all' ? [] : S.display.show.filter(x => x[0] !== op[1]); if (op[1] === 'all' || S.display.focus === op[1]) S.display.focus = ''; this.io.show && this.io.show(S.display.show, this); break;
+      case 'cg': S.display.cg = (op[1] && op[1] !== 'none') ? [op[1], op[2] || ''] : null; if (op[1] && op[1] !== 'none') this.P.cgs[op[1]] = 1; if (this.io.cg) await this.io.cg(op[1] === 'none' ? '' : op[1], op[2]); break;
       case 'title': this.io.title && await this.io.title(this.sub(op[1])); break;
-      case 'time': S.day = op[1]; S.slot = op[2]; this.io.clock && this.io.clock(this); break;
+      case 'time': { const was = S.slot; S.day = op[1]; S.slot = op[2]; this.io.clock && this.io.clock(this); if (was !== S.slot && S.display.bg && this.io.bg) await this.io.bg(S.display.bg); break; }
       case 'meet': S.chars[op[1]].met = 1; S.chars[op[1]].last = S.day; break;
       case 'unmeet': S.chars[op[1]].met = 0; break;
       case 'note': this.note(this.sub(op[1])); break;
@@ -193,6 +204,62 @@ class Game {
       case 'wait': this.io.wait && await this.io.wait(op[1]); break;
       case 'end': S.stack.pop(); break;
     }
+  }
+
+  // ---------- stage: who is on screen ----------
+  clearStage() {
+    const d = this.S.display || (this.S.display = { bg: null, bgm: null, show: [] });
+    d.show = []; d.focus = ''; d.auto = {}; d.seen = {};
+    if (d.cg) { d.cg = null; this.io.cg && this.io.cg('', ''); }
+    this.io.show && this.io.show([], this);
+  }
+  speakerKey(who) {
+    if (!who) return '';
+    if (!this._spk) {
+      const m = {};
+      for (const [id, c] of Object.entries(this.D.chars)) { m[id] = id; if (c.n) m[c.n] = id; if (c.alias && c.alias.n) m[c.alias.n] = id; }
+      Object.assign(m, this.D.npcSpeakers || {}, Game.NPC_SPEAKERS);
+      this._spk = m;
+    }
+    return this._spk[who] || '';
+  }
+  hasSprite(k) { const sp = this.D.spr; return !sp || sp.includes(k); }
+  // auto-stage: the man who is speaking must be the one on screen, with a fitting face
+  stageFor(op) {
+    const S = this.S, d = S.display; if (!d) return;
+    if (!d.auto) d.auto = {};
+    if (!d.seen) d.seen = {};
+    d.ln = (d.ln || 0) + 1;
+    const who = op[1], text = op[2] || '';
+    // someone the engine brought on only because he spoke, and who has been silent for a while, steps off
+    d.show = d.show.filter(([k]) => !(d.seen[k] && d.seen[k].auto && d.ln - d.seen[k].ln > 12 && k !== this.speakerKey(who)));
+    for (const k of Object.keys(d.auto)) { if (--d.auto[k] <= 0) { delete d.auto[k]; const e = d.show.find(x => x[0] === k); if (e) e[1] = ''; } }
+    if (d.focus && !d.show.some(x => x[0] === d.focus)) d.focus = '';
+    let key = this.speakerKey(who);
+    if (who && key && this.hasSprite(key)) {
+      const sh = d.show; let e = sh.find(x => x[0] === key);
+      if (!e) { e = [key, '']; sh.push(e); d.seen[key] = { ln: d.ln, auto: 1 }; while (sh.length > 3) { const j = sh.findIndex(x => x[0] !== key && x[0] !== d.focus); sh.splice(j >= 0 ? j : 0, 1); } }
+      else d.seen[key] = { ln: d.ln, auto: d.seen[key] ? d.seen[key].auto : 0 };
+      d.focus = key;
+      const ex = this.exprCue(text, key); if (ex) { e[1] = ex; d.auto[key] = 3; }
+      d.last = key;
+    } else if (!who) {
+      // narration about the man who just spoke: change his face if the line says so
+      const f = d.last && d.show.find(x => x[0] === d.last);
+      if (f && (text.includes('他') || text.includes(this.charName(f[0])))) { const ex = this.exprCue(text, f[0]); if (ex) { f[1] = ex; d.auto[f[0]] = 3; } }
+    } else {
+      // the heroine or an unnamed voice: nobody on screen is singled out
+      d.focus = '';
+    }
+    this.io.show && this.io.show(d.show, this);
+  }
+  exprCue(t, k) {
+    const has = p => this.hasSprite(k + '_' + p);
+    if (/臉紅|耳朵紅|耳根|紅透|紅了|紅到|發燙的臉|害羞/.test(t) && has('blush')) return 'blush';
+    if (/吼|瞪|怒|咬牙|罵|兇|砸|踢開|冷聲/.test(t) && has('angry')) return 'angry';
+    if (/挑眉|眨眨眼|眨眼|壞笑|似笑非笑|勾起嘴角|嘴角一勾|逗我|促狹|調侃/.test(t) && has('tease')) return 'tease';
+    if (/笑/.test(t) && !/冷笑|苦笑|笑不出|沒有笑|不笑/.test(t)) { if (has('smile')) return 'smile'; if (has('tease')) return 'tease'; }
+    return '';
   }
   snapshot() { return JSON.parse(JSON.stringify(this.S)); }
   restore(snap) { this.S = JSON.parse(JSON.stringify(snap)); this._H = null; for (const [k, v] of Object.entries(this.S.tmpScenes || {})) this.D.scenes[k] = v; }
@@ -226,6 +293,7 @@ class Game {
       return;
     }
     if (S.phase === 'start') S.phase = 'play';
+    if (S.display && (S.display.cg || (S.display.show && S.display.show.length))) this.clearStage();
     if (!S.slotStarted) {
       S.slotStarted = true;
       this.io.autosave && this.io.autosave(this);
@@ -649,7 +717,7 @@ class Game {
   async endSlot() {
     const S = this.S;
     S.slotStarted = false; S.slotUsed = false; S.tmp = {}; S.stack = []; S.tmpScenes = {};
-    S.display.show = [];
+    this.clearStage();
     if (S.slot < 2) { S.slot++; return; }
     await this.endDay();
   }
@@ -737,6 +805,7 @@ class Game {
   }
   rosterBonus(members) { let b = 0; members.forEach(m => { if (this.S.flags['roster_' + m]) b += 10; }); return b; }
 }
+Game.NPC_SPEAKERS = { '教官': 'instr', '老教官': 'oldinstr', '護士': 'nurse', '書記官': 'clerk', '低年級': 'junior', '低年級生': 'junior', '衛兵': 'guard', '護衛': 'guard', '講師': 'lector', '評級官': 'rater', '老闆娘': 'innkeep', '侍從': 'attendant', '館員': 'librarian', '圖書館員': 'librarian', '見習生': 'trainee' };
 const QZ = { Game, SLOTS, WEEK, PUBLIC, SEVENTH, HIDDEN, LAST_DAY };
 if (typeof module !== 'undefined' && module.exports) module.exports = QZ; else root.QZ = QZ;
 })(typeof window !== 'undefined' ? window : globalThis);

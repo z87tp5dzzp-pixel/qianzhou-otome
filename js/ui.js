@@ -179,21 +179,38 @@ function setBg(id) {
 function silSVG(color) {
   return `<svg viewBox="0 0 360 640" width="360" height="640" xmlns="http://www.w3.org/2000/svg"><defs><linearGradient id="g" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${color}" stop-opacity=".0"/><stop offset=".25" stop-color="${color}" stop-opacity=".55"/><stop offset="1" stop-color="${color}" stop-opacity=".85"/></linearGradient></defs><ellipse cx="180" cy="150" rx="62" ry="74" fill="url(#g)"/><path d="M60 640 C60 420 100 300 180 290 C260 300 300 420 300 640 Z" fill="url(#g)"/></svg>`;
 }
+// 立繪：和《燈火未眠》相同——站位用百分比、說話的人亮、其他人變暗；同一個人換表情不重新淡入
+const SPR_POS = { 1: [50], 2: [30, 70], 3: [20, 50, 80] };
+const SPR_NODES = {};
 function renderSprites(list, g) {
-  const box = $('#sprites'); box.innerHTML = '';
-  const n = list.length; const pos = n === 1 ? [460] : n === 2 ? [250, 670] : [110, 460, 810];
+  const box = $('#sprites');
   const ch = (ASSETS && ASSETS.ch) || {};
-  list.forEach(([c, pose], i) => {
+  const disp = g && g.S && g.S.display;
+  const focus = disp ? disp.focus || '' : '';
+  const want = list.filter(([c]) => ch[c] || DATA.chars[c]);
+  const ids = want.map(x => x[0]);
+  for (const id of Object.keys(SPR_NODES)) if (!ids.includes(id)) { const n = SPR_NODES[id]; delete SPR_NODES[id]; n.classList.remove('on'); setTimeout(() => n.remove(), 400); }
+  const pos = SPR_POS[want.length] || SPR_POS[3];
+  want.forEach(([c, pose], i) => {
     const d = DATA.chars[c];
-    const key = c + (pose ? '_' + pose : '');
-    const file = ch[key] || ch[c];
-    if (!d && !file) return;
-    const s = el('div', 'spr'); s.style.left = pos[i] + 'px';
-    if (file) s.innerHTML = `<img src="img/ch/${file}" alt="">`;
-    else s.innerHTML = `<div class="sil">${silSVG(d.color)}</div><div class="nm">${esc(g ? g.charName(c) : d.n)}</div>`;
-    box.appendChild(s);
+    const file = (pose && ch[c + '_' + pose]) || ch[c] || ch[c + '_neutral'];
+    let n = SPR_NODES[c];
+    if (!n) {
+      n = el('div', 'spr'); n.dataset.c = c; box.appendChild(n); SPR_NODES[c] = n;
+      n.style.left = pos[i] + '%';
+      requestAnimationFrame(() => requestAnimationFrame(() => n.classList.add('on')));
+    }
+    if (file) {
+      let img = n.querySelector('img');
+      if (!img) { n.innerHTML = ''; img = document.createElement('img'); img.alt = ''; n.appendChild(img); }
+      const src = 'img/ch/' + file; if (img.dataset.src !== src) { img.dataset.src = src; img.src = src; }
+    } else if (!n.querySelector('.sil')) n.innerHTML = `<div class="sil">${silSVG(d.color)}</div><div class="nm">${esc(g ? g.charName(c) : d.n)}</div>`;
+    n.style.left = pos[i] + '%';
+    n.classList.toggle('dim', !!focus && focus !== c && ids.includes(focus));
   });
+  box.classList.toggle('many', want.length > 2);
 }
+function clearSprites() { for (const id of Object.keys(SPR_NODES)) { SPR_NODES[id].remove(); delete SPR_NODES[id]; } $('#sprites').innerHTML = ''; }
 function setWeather(wx) { const w = $('#weather'); w.className = wx === '雨' ? 'rain' : wx === '雪' ? 'snow' : wx === '風' ? 'wind' : ''; }
 // ---------------- notify / modal ----------------
 function notify(t) { const n = $('#notify'); const d = el('div', '', esc(t)); n.appendChild(d); setTimeout(() => d.remove(), 2600); while (n.children.length > 3) n.firstChild.remove(); }
@@ -310,7 +327,7 @@ function hubUI(spec, g, alive) {
   T.skip = false; setQuick();
   T.hubSnap = g.snapshot(); T.snapFn = () => T.hubSnap;
   show('#window', false); show('#quick', false); show('#hud', true); updHud();
-  setBg('hub'); renderSprites([], g);
+  setBg('hub'); renderSprites([], g); show('#cg', false);
   Snd.play(g.S.wx === '雨' ? 'memory' : spec.fest && spec.fest.n === '入學燈會' && g.S.slot === 2 ? 'lantern' : ['morning', 'afternoon', 'evening'][g.S.slot]);
   const P = $('#hubpanel'); show('#hubpanel', true);
   return new Promise(res => {
@@ -372,7 +389,9 @@ function startFrom(snap, opt) {
   engine = new Game(DATA, makeIO(my), persist); engine.restore(snap);
   T.log = []; T.auto = false; T.skip = false; T.toChoice = false; syncQuick();
   $('#mainmenu').classList.add('hidden'); show('#gmenu', false); show('#choices', false); show('#diarycard', false); show('#titlecard', false);
-  const S = engine.S; setBg(S.display.bg || 'hub'); renderSprites(S.display.show || [], engine); if (S.display.bgm) Snd.play(S.display.bgm); updHud(); show('#hud', true);
+  $('#text').textContent = ''; $('#who').textContent = ''; $('#namebox').classList.add('empty'); show('#window', false);
+  const S = engine.S; setBg(S.display.bg || 'hub'); clearSprites(); renderSprites(S.display.show || [], engine);
+  { const c = $('#cg'); const cg = S.display.cg; if (cg && cg[0]) { const file = typeof ASSETS.cg[cg[0]] === 'string' ? ASSETS.cg[cg[0]] : (ASSETS.cg[cg[0]] && ASSETS.cg[cg[0]].file); c.innerHTML = file ? `<img src="img/cg/${file}" alt="" style="width:100%;height:100%;object-fit:cover">` : `<div class="cgph"><b>CG</b><div>${esc(cg[1] || '')}</div></div>`; c.classList.remove('hidden'); } else { c.classList.add('hidden'); c.innerHTML = ''; } } if (S.display.bgm) Snd.play(S.display.bgm); updHud(); show('#hud', true);
   engine.run().catch(err => { console.error(err); notify('發生錯誤：' + err.message); });
 }
 function newGame(name, nick, skip) {
@@ -380,7 +399,7 @@ function newGame(name, nick, skip) {
   engine = new Game(DATA, makeIO(my), persist); engine.fresh(name, nick);
   if (skip) engine.skipPrologue();
   T.log = []; T.auto = false; T.skip = false; T.toChoice = false; RB.length = 0; buildQuick();
-  $('#mainmenu').classList.add('hidden'); show('#namein', false);
+  $('#mainmenu').classList.add('hidden'); show('#namein', false); clearSprites(); show('#cg', false);
   if (skip) { const S = engine.S; setBg(S.display.bg || 'capital'); if (S.display.bgm) Snd.play(S.display.bgm); updHud(); show('#hud', true); }
   engine.run().catch(err => { console.error(err); notify('發生錯誤：' + err.message); });
 }
@@ -393,7 +412,7 @@ function skipPrologueNow() {
 function toTitle() {
   token++; engine = null; T.snapFn = null; RB.length = 0; T.toChoice = false;
   ['#window', '#quick', '#hud', '#choices', '#hubpanel', '#gmenu', '#diarycard', '#titlecard', '#cg'].forEach(s => show(s, false));
-  $('#sprites').innerHTML = ''; setWeather('');
+  clearSprites(); setWeather('');
   $('#mainmenu').classList.remove('hidden'); refreshTitle(); Snd.play('title');
 }
 function refreshTitle() { $('#mm-cont').disabled = !latestSave(); }
@@ -417,6 +436,7 @@ function feelText(c) {
 const STAGE = ['', '接觸過他的精神', '半結合', '穩契', '完全結合'];
 function renderTab(k, fromTitle) {
   document.querySelectorAll('#gm-nav button').forEach(b => b.classList.toggle('on', b.dataset.k === k));
+  { const t = TABS.find(x => x[0] === k); const gt = $('#gm-title'); if (gt && t && k !== 'back' && k !== 'title') gt.textContent = t[1]; }
   const C = $('#gm-content'); C.innerHTML = ''; C.scrollTop = 0;
   const S = engine && engine.S;
   if (k === 'rel') {
@@ -602,6 +622,7 @@ async function boot() {
     fetch('CREDITS.txt?v=' + v).then(r => r.ok ? r.text() : '').catch(() => '')
   ]);
   DATA = d; if (a) ASSETS = Object.assign(ASSETS, a); CREDITS = cr;
+  DATA.spr = Object.keys(ASSETS.ch || {});
   $('#mm-ver').textContent = '第一版 ' + (document.querySelector('link[rel=stylesheet]').href.split('v=')[1] || '');
   document.querySelectorAll('#mm-nav button').forEach(b => b.onclick = e => { e.stopPropagation(); Snd.unlock(true); const m = b.dataset.m;
     if (m === 'new') { show('#namein', true); }

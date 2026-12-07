@@ -12,7 +12,7 @@
 <link rel="apple-touch-icon" href="icons/icon-180.png">
 <link rel="icon" href="icons/icon-192.png">
 <link rel="manifest" href="manifest.json">
-<link rel="stylesheet" href="style.css?v=202612052025">
+<link rel="stylesheet" href="style.css?v=202612071915">
 </head>
 <body>
 <div id="frame"><div id="safe"></div>
@@ -39,17 +39,17 @@
   <div id="titlecard" class="hidden"><div class="tc-in"></div></div>
   <div id="diarycard" class="hidden"></div>
 
-  <div id="mainmenu">
-    <div class="mm-sky"></div><div class="mm-sun"></div><div class="mm-hair"></div>
-    <div class="mm-logo"><div class="l1">QIAN ZHOU</div><div class="l2">淺　晝</div><div class="l3">— 白日並非完全明亮 —</div></div>
-    <div class="mm-nav" id="mm-nav">
-      <button data-m="new">開始新的學年</button>
+  <div id="mainmenu" class="has-cover">
+    <div class="mm-cover"></div>
+    <div class="mm-nav nav" id="mm-nav">
+      <button data-m="new">開始遊戲</button>
       <button data-m="cont" id="mm-cont">繼續</button>
-      <button data-m="load">讀取存檔</button>
+      <button data-m="load">讀取</button>
       <button data-m="gallery">圖鑑</button>
       <button data-m="settings">設定</button>
-      <button data-m="credits">製作人員</button>
+      <button data-m="credits">關於</button>
     </div>
+    <div class="mm-logo"><div class="l1">QIAN ZHOU</div><div class="l2">淺晝</div><div class="l3">— 白日並非完全明亮 —</div></div>
     <div class="mm-ver" id="mm-ver"></div>
   </div>
 
@@ -65,7 +65,10 @@
   </div>
 
   <div id="gmenu" class="hidden">
-    <div class="gm-nav" id="gm-nav"></div>
+    <div class="gm-bg"></div>
+    <div class="gm-navframe"></div>
+    <div class="gm-title" id="gm-title"></div>
+    <div class="gm-nav nav" id="gm-nav"></div>
     <div class="gm-content" id="gm-content"></div>
     <button class="gm-return" id="gm-return">返回</button>
   </div>
@@ -77,7 +80,7 @@
 </div>
 <audio id="qz-bgm-0" autoplay playsinline webkit-playsinline loop preload="auto" src="audio/title.mp3"></audio>
 <audio id="qz-bgm-1" autoplay playsinline webkit-playsinline loop preload="auto"></audio>
-<script>window.QZ_VER="202612052025";
+<script>window.QZ_VER="202612071915";
 (function(){
   function showErr(m){var b=document.getElementById('boot');if(b)b.innerHTML='淺晝<small>載入失敗：'+String(m).replace(/[<>&]/g,'')+'</small>';}
   window.addEventListener('error',function(e){showErr(e.message||'error');});
@@ -93,7 +96,7 @@
   },8000);
 })();
 </script>
-<script src="js/engine.js?v=202612052025"></script>
-<script src="js/ui.js?v=202612052025"></script>
+<script src="js/engine.js?v=202612071915"></script>
+<script src="js/ui.js?v=202612071915"></script>
 </body>
 </html>
