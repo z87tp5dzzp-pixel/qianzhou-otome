@@ -15,7 +15,7 @@ const Store = {
 };
 let DATA = null, ASSETS = { bg: {}, ch: {}, cg: {} };
 const _savedSet = Store.get('settings') || {};
-const settings = Object.assign({ bgm: 0.5, mute: false, speed: 34, auto: 1.6, volMigrated: false, audioFix: false }, _savedSet);
+const settings = Object.assign({ bgm: 0.5, mute: false, speed: 34, auto: 1.6, fs: 0, volMigrated: false, audioFix: false }, _savedSet);
 const saveSettings = () => Store.set('settings', settings);
 if (!settings.audioFix) {
   if (!settings.bgm || settings.bgm <= 0) settings.bgm = 0.5;
@@ -34,6 +34,7 @@ function fit() {
   const s = Math.min(W / 1280, H / 720); V.scale = s;
   g.style.transform = `translate(${(l + (W - 1280 * s) / 2).toFixed(2)}px, ${(tp + (H - 720 * s) / 2).toFixed(2)}px) scale(${s.toFixed(5)})`;
   $('#frame').classList.toggle('portrait', window.innerHeight > window.innerWidth * 1.05);
+  setTimeout(() => { try { relayoutPage(); fitChoices(); } catch (e) {} }, 0);
   const coarse = window.matchMedia('(pointer: coarse)').matches;
   const small = coarse && Math.min(screen.width, screen.height) < 600;
   if (small !== V.small || coarse !== V.touch) {
@@ -234,6 +235,83 @@ function waitTap(target) {
     setTimeout(() => document.addEventListener('pointerup', h, true), 30);
   });
 }
+
+// ---------------- dialogue paging ----------------
+// A line that does not fit the text box is split into pages, measured at runtime against the real box.
+const PG = { closers: '」』\uFF09”’〕】》〉', enders: '。！？…⋯～', soft: '，、；：', openers: '「『\uFF08“‘〔【《〈' };
+const PG_NOSTART = PG.closers + '，。、！？；：…⋯—～.,!?;:\u0029';
+function textLimit() {
+  // lines that fit between the top of #text and the quick bar, in game units
+  const tx = $('#text'), m = $('#textm'), q = $('#quick');
+  const cs = getComputedStyle(m); const lh = parseFloat(cs.lineHeight) || (parseFloat(cs.fontSize) * 1.6);
+  const win = $('#window'); const sc = V.scale || 1;
+  // make the window tall enough for three lines above the quick bar (bigger font, touch-sized buttons), up to a cap
+  win.style.height = '';
+  if (q && !q.classList.contains('hidden')) {
+    const qh = q.getBoundingClientRect().height / sc, fsz = parseFloat(cs.fontSize);
+    const need = Math.ceil(tx.offsetTop + 3 * lh - (lh - fsz) / 2 + qh + 8);
+    if (need > win.clientHeight) win.style.height = Math.min(need, 330) + 'px';
+  }
+  let avail = win.clientHeight - tx.offsetTop - 6;
+  if (q && !q.classList.contains('hidden')) {
+    const qr = q.getBoundingClientRect(), tr = tx.getBoundingClientRect();
+    if (qr.height > 0 && tr.height >= 0) { const a = (qr.top - tr.top) / sc; if (a > 0 && a < avail) avail = a; }
+  }
+  const lines = Math.max(2, Math.min(5, Math.floor((avail + (lh - parseFloat(cs.fontSize)) / 2) / lh)));
+  return { lines, h: lines * lh + 1 };
+}
+function pgFits(m, str, lim) { m.textContent = str; return m.scrollHeight <= lim.h; }
+function pgBreak(full, off, lim, inner) {
+  // returns the end index (exclusive) of the page that starts at off
+  const m = $('#textm'); m.classList.toggle('inner', !!inner);
+  const rest = full.slice(off);
+  if (pgFits(m, rest, lim)) return full.length;
+  let lo = 1, hi = rest.length - 1;
+  while (lo < hi) { const mid = (lo + hi + 1) >> 1; if (pgFits(m, rest.slice(0, mid), lim)) lo = mid; else hi = mid - 1; }
+  let n = lo;
+  // when only a little spills over, split nearer the middle so the last page is not a stub
+  if (rest.length - n < Math.max(6, n * 0.3)) n = Math.max(1, Math.min(n, Math.ceil(rest.length * 0.62)));
+  const ok = b => b > 0 && b < rest.length && PG_NOSTART.indexOf(rest[b]) < 0 && PG.openers.indexOf(rest[b - 1]) < 0
+    && !(/[A-Za-z0-9]/.test(rest[b - 1]) && /[A-Za-z0-9]/.test(rest[b]))
+    && !(rest[b - 1] === rest[b] && '…—⋯'.indexOf(rest[b]) >= 0) && rest[b - 1] !== '\n' + '';
+  const tier = (set, min) => { for (let b = n; b >= Math.max(1, Math.ceil(n * min)); b--) if (set.indexOf(rest[b - 1]) >= 0 && ok(b)) return b; return 0; };
+  let b = tier(PG.enders + PG.closers, 0.3) || tier(PG.soft + ' \n', 0.45);
+  if (!b) { for (let k = n; k >= Math.ceil(n * 0.6); k--) if (ok(k)) { b = k; break; } }
+  if (!b) b = n;
+  return off + b;
+}
+function paginate(full, inner) {
+  const lim = textLimit(), out = []; let off = 0, guard = 0;
+  while (off < full.length && guard++ < 400) { const e = pgBreak(full, off, lim, inner); out.push(full.slice(off, e)); off = e; }
+  return out;
+}
+// the page currently on screen, so a resize / rotation / font-size change can re-split it without losing the place
+const PAGE = { full: '', off: 0, end: 0, inner: false, typing: false, shown: 0 };
+function relayoutPage() {
+  if (!PAGE.full || $('#window').classList.contains('hidden')) return;
+  const e = pgBreak(PAGE.full, PAGE.off, textLimit(), PAGE.inner);
+  if (e === PAGE.end) return;
+  PAGE.end = e;
+  if (!PAGE.typing) { $('#text').textContent = PAGE.full.slice(PAGE.off, e); setCtc(); }
+}
+function setCtc() {
+  const c = $('#ctc'); if (!c) return;
+  const more = PAGE.end < PAGE.full.length;
+  c.textContent = more ? '▼ 續' : '▼';
+  c.dataset.more = more ? '1' : '0';
+}
+function applyFontScale() { const k = settings.fs === 1 ? 1.14 : settings.fs === -1 ? 0.9 : 1; $('#game').style.setProperty('--tfs', k); relayoutPage(); }
+// keep the choice list below its prompt and inside the screen; scroll when it is too tall
+function fitChoices() {
+  const c = $('#choices'); if (!c || c.classList.contains('hidden')) return;
+  const l = $('#clist'), p = $('#cprompt'), sc = V.scale || 1;
+  if (!p.textContent || c.classList.contains('noprompt')) l.style.top = ''; else {
+    const cr = c.getBoundingClientRect(), pr = p.getBoundingClientRect();
+    const top = Math.ceil((pr.bottom - cr.top) / sc) + 14; l.style.top = Math.max(top, 0) + 'px';
+  }
+  l.classList.remove('over'); l.classList.toggle('over', l.scrollHeight > l.clientHeight + 1);
+  l.scrollTop = 0;
+}
 function makeIO(my) {
   const alive = () => my === token;
   return {
@@ -249,18 +327,31 @@ function makeIO(my) {
       const tx = $('#text'); tx.classList.toggle('inner', line.kind === 'i');
       T.log.push(line); if (T.log.length > 150) T.log.shift();
       const full = line.text; tx.textContent = '';
+      Object.assign(PAGE, { full, off: 0, end: 0, inner: line.kind === 'i', typing: false });
       const rushing = T.skip || T.toChoice;
-      if (rushing) { tx.textContent = full; win.classList.add('done'); await sleep(30); if (!alive()) return dead(); return; }
-      let done = false, i = 0;
-      const skipTap = e => { if (e.target.closest('#quick,#hud,#gmenu,#modal,button')) return; done = true; };
-      document.addEventListener('pointerdown', skipTap, true);
-      const spd = Math.max(5, 70 - settings.speed);
-      while (!done && i < full.length) { i++; tx.textContent = full.slice(0, i); await sleep(spd); }
-      document.removeEventListener('pointerdown', skipTap, true);
-      tx.textContent = full; win.classList.add('done');
-      if (!alive()) return dead();
-      if (T.auto) { await Promise.race([sleep(600 + full.length * 55 * settings.auto), waitTap()]); }
-      else await waitTap();
+      if (rushing) {
+        const pg = paginate(full, PAGE.inner); tx.textContent = pg[pg.length - 1] || ''; win.classList.add('done'); PAGE.full = '';
+        await sleep(30); if (!alive()) return dead(); return;
+      }
+      while (PAGE.off < full.length) {
+        PAGE.end = pgBreak(full, PAGE.off, textLimit(), PAGE.inner); PAGE.typing = true; setCtc(); win.classList.remove('done');
+        let done = false, i = 0;
+        const skipTap = e => { if (e.target.closest('#quick,#hud,#gmenu,#modal,button')) return; done = true; };
+        document.addEventListener('pointerdown', skipTap, true);
+        const spd = Math.max(5, 70 - settings.speed);
+        tx.textContent = '';
+        while (!done && PAGE.off + i < PAGE.end) { i++; tx.textContent = full.slice(PAGE.off, Math.min(PAGE.end, PAGE.off + i)); await sleep(spd); if (!alive()) { document.removeEventListener('pointerdown', skipTap, true); return dead(); } if (T.skip || T.toChoice) done = true; }
+        document.removeEventListener('pointerdown', skipTap, true);
+        PAGE.typing = false; tx.textContent = full.slice(PAGE.off, PAGE.end); setCtc(); win.classList.add('done');
+        if (!alive()) return dead();
+        const pageLen = PAGE.end - PAGE.off;
+        if (T.auto) { await Promise.race([sleep(600 + pageLen * 55 * settings.auto), waitTap()]); }
+        else await waitTap();
+        if (!alive()) return dead();
+        if (T.skip || T.toChoice) { const pg = paginate(full.slice(PAGE.off), PAGE.inner); PAGE.off = full.length; tx.textContent = pg[pg.length - 1] || ''; break; }
+        PAGE.off = PAGE.end;
+      }
+      PAGE.full = '';
       if (!alive()) return dead();
     },
     choiceSnap(s) { T.lastChoice = s; rbPush(true, s); },
@@ -274,7 +365,7 @@ function makeIO(my) {
         $('#choices').classList.toggle('noprompt', !prompt);
         show('#window', true); $('#window').classList.add('done');
         show('#choices', true); show('#quick', true);
-        l.classList.toggle('over', l.scrollHeight > l.clientHeight + 1);
+        fitChoices();
       });
     },
     async bg(id) { if (!alive()) return dead(); setBg(id); await sleep(T.skip ? 0 : 200); },
@@ -533,6 +624,9 @@ function renderTab(k, fromTitle) {
     r2.querySelector('button').onclick = e => { e.stopPropagation(); settings.mute = !settings.mute; Snd.apply(); saveSettings(); renderTab('settings', fromTitle); };
     const r3 = row('文字速度', `<input type="range" min="0" max="65" value="${settings.speed}">`); r3.querySelector('input').oninput = e => { settings.speed = +e.target.value; saveSettings(); };
     const r4 = row('自動播放間隔', `<input type="range" min="5" max="30" value="${Math.round(settings.auto * 10)}">`); r4.querySelector('input').oninput = e => { settings.auto = e.target.value / 10; saveSettings(); };
+    const r5 = row('文字大小', '<button data-fs="-1">小</button><button data-fs="0">標準</button><button data-fs="1">大</button>');
+    const markFs = () => r5.querySelectorAll('button').forEach(b => { b.style.outline = (+b.dataset.fs === settings.fs) ? '2px solid #e8d5a3' : 'none'; });
+    r5.querySelectorAll('button').forEach(b => { b.onclick = e => { e.stopPropagation(); settings.fs = +b.dataset.fs; saveSettings(); applyFontScale(); markFs(); }; }); markFs();
     C.insertAdjacentHTML('beforeend', '<p style="opacity:.6;font-size:20px;line-height:1.55">音樂預設一半音量，進遊戲後會自動播放。iPhone 若仍聽不到，請把側邊開關或動作按鈕切到有聲，實體音量鍵也要開著。</p>');
   } else if (k === 'data') {
     C.innerHTML = '<h2>匯入／匯出存檔</h2><p style="font-size:21px;opacity:.75">換瀏覽器或換手機時用。按「匯出」後，把下面整段文字複製起來，也可以存到備忘錄；到新的地方按「匯入」，貼上即可。</p>';
@@ -605,7 +699,7 @@ function quickAct(q) {
 }
 // ---------------- boot ----------------
 async function boot() {
-  fit(); addEventListener('resize', fit); addEventListener('orientationchange', () => setTimeout(fit, 300));
+  applyFontScale(); fit(); addEventListener('resize', fit); if (document.fonts && document.fonts.addEventListener) document.fonts.addEventListener('loadingdone', () => { relayoutPage(); fitChoices(); }); addEventListener('orientationchange', () => setTimeout(fit, 300));
   Snd.init();
   Snd.wanted = 'title';
   Snd.unlock();
@@ -640,7 +734,7 @@ async function boot() {
   refreshTitle(); Snd.play('title');
   $('#boot').remove();
   if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('service-worker.js').catch(() => {});
-  window.__QZ = { get engine() { return engine; }, T, startFrom, newGame, Store };
+  window.__QZ = { get engine() { return engine; }, T, startFrom, newGame, Store, pg: { paginate, textLimit, fitChoices, applyFontScale, PAGE, settings, saveSettings } };
 }
 function tryAutoplay() { Snd.init(); Snd.wanted = Snd.wanted || 'title'; Snd.unlock(); }
 tryAutoplay();
