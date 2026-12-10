@@ -482,7 +482,15 @@ class Game {
     const pool = list.filter(s => true);
     const cy = S.cyc; pool.sort((a, b) => (cy['A:' + a] || 0) - (cy['A:' + b] || 0));
     const minv = cy['A:' + pool[0]] || 0; const sc = this.pick(pool.filter(s => (cy['A:' + s] || 0) === minv));
-    cy['A:' + sc] = (cy['A:' + sc] || 0) + 1; this.push(sc);
+    cy['A:' + sc] = (cy['A:' + sc] || 0) + 1; this.push(sc); this.threadLine();
+  }
+  // a short thought that ties a wander or a random beat back to where the main story stands
+  threadLine(p) {
+    const S = this.S, L = (this.D.threadLines || []).filter(x => this.cond(x.c));
+    if (!L.length || this.rnd() > (p || 0.35)) return;
+    const cy = S.cyc; L.sort((a, b) => (cy['T:' + a.t] || 0) - (cy['T:' + b.t] || 0));
+    const mv = cy['T:' + L[0].t] || 0, x = this.pick(L.filter(y => (cy['T:' + y.t] || 0) === mv));
+    cy['T:' + x.t] = mv + 1; this.pushTemp([['say', '', this.sub(x.t), '']]);
   }
   pushTemp(ops) { const id = '__tmp' + (this.tmpN = (this.tmpN || 0) + 1) % 4; this.D.scenes[id] = ops.concat([['end']]); this.S.tmpScenes = this.S.tmpScenes || {}; this.S.tmpScenes[id] = this.D.scenes[id]; this.push(id); }
   async find(c, loc) {
@@ -555,7 +563,7 @@ class Game {
     if (e.once) S.seenEv['RV:' + e.scene] = S.day;
     S.cyc['RV:' + e.scene] = (S.cyc['RV:' + e.scene] || 0) + 1;
     this.grow('vigor', 1);
-    this.push(e.scene);
+    this.push(e.scene); this.threadLine(0.3);
     return true;
   }
   grow(k, n) {
@@ -618,7 +626,7 @@ class Game {
     }
     const pool = (D.trainScenes || []).filter(e => this.cond(e.c));
     const sc = pool.length ? this.pick(pool).scene : 'train_1';
-    this.push(sc); S.after = 'endslot';
+    this.push(sc); this.threadLine(0.25); S.after = 'endslot';
   }
   async goFest() {
     const S = this.S, f = this.festival(); S.slotUsed = true;
@@ -675,7 +683,7 @@ class Game {
     const pool = this.D.restScenes.filter(r => r.slot.includes(S.slot) && this.cond(r.c));
     const cy = S.cyc; pool.sort((a, b) => (cy['R:' + a.scene] || 0) - (cy['R:' + b.scene] || 0));
     const r = pool[0]; cy['R:' + r.scene] = (cy['R:' + r.scene] || 0) + 1;
-    this.push(r.scene); S.after = 'endslot';
+    this.push(r.scene); this.threadLine(0.3); S.after = 'endslot';
   }
   // ---------- letters ----------
   queueLetter(id, force) {
