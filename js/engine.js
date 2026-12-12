@@ -75,7 +75,7 @@ class Game {
       get load() { return S.load; }, get courage() { return S.courage; }, get ch() { return S.chapter; }, sense: () => (S.skills||{}).sense||0, channel: () => (S.skills||{}).channel||0, vigor: () => (S.skills||{}).vigor||0,
       get lies() { return S.lies.told; }, get comp() { return S.tmp.comp || ''; }, get enc() { return S.tmp.enc || ''; },
       get loc() { return S.tmp.loc || ''; }, wk: () => (S.day - 4 + 700) % 7,
-      top: () => g.topChar(), metCount: () => PUBLIC.filter(c => S.chars[c].met).length
+      top: () => g.topChar(), beats: c => (S.chars[c] && S.chars[c].beats) || 0, heart: c => g.heart(c), metCount: () => PUBLIC.filter(c => S.chars[c].met).length
     };
     this._H = H; return H;
   }
@@ -200,6 +200,7 @@ class Game {
       case 'date': { const d = { c: op[1], slot: op[2], loc: op[3], day: S.day + op[4] }; S.dates = S.dates.filter(x => !(x.day === d.day && x.slot === d.slot)); S.dates.push(d); this.io.notify && this.io.notify('約好了：第' + d.day + '日' + SLOTS[d.slot] + '・' + this.D.locs[d.loc].n); break; }
       case 'letter': this.queueLetter(op[1], true); break;
       case 'call': this.push(op[1]); break;
+      case 'pick': await this.beatPick(op[1], fr); break;
       case 'fx': this.io.fx && await this.io.fx(op[1]); break;
       case 'wait': this.io.wait && await this.io.wait(op[1]); break;
       case 'end': S.stack.pop(); break;
@@ -276,37 +277,81 @@ class Game {
   }
   stop() { this.running = false; }
   async afterAct(a) {
-    if (a === 'endslot') return await this.endSlot();
-    if (a === 'menu') return; // back to hub same slot
+    // 章節制：主線場景之間不再有空檔，時間直接跳到下一場
+    this.S.tmp = {}; this.S.tmpScenes = {}; this.S.slotUsed = false; this.S.slotStarted = false;
   }
   festival() { return (this.D.festivals || []).find(f => this.S.day >= f.d0 && this.S.day <= f.d1) || null; }
   examWeek() { return (this.D.exams || []).some(e => this.S.day >= e[0] && this.S.day <= e[1]); }
   async hub() {
     const S = this.S, D = this.D;
-    // 1) forced story events for this day/slot
-    const ev = D.main.find(e => !S.done[e.id] && e.day <= S.day && (e.day === S.day ? e.slot <= S.slot : e.late) && this.cond(e.cond));
-    if (ev) {
-      S.done[ev.id] = 1; S.tmp = { forced: ev.id };
-      if (ev.chapter != null) S.chapter = ev.chapter;
-      this.push(ev.scene); S.after = ev.free ? 'menu' : 'endslot';
-      if (!ev.free) S.slotUsed = true;
-      return;
+    if (S.phase === 'end') return;
+    // 章節制：依序播放下一場主線；中間的日子直接跳過，沒有自由行動選單
+    let ev = null;
+    for (const e of D.main) {
+      if (S.done[e.id]) continue;
+      if (this.cond(e.cond)) { ev = e; break; }
+      S.done[e.id] = 1;
     }
     if (S.phase === 'start') S.phase = 'play';
-    if (S.display && (S.display.cg || (S.display.show && S.display.show.length))) this.clearStage();
-    if (!S.slotStarted) {
-      S.slotStarted = true;
-      this.io.autosave && this.io.autosave(this);
-      // letters arrive
-      this.letterTick();
-      // someone comes to find her
-      if (await this.visitTick()) return;
+    if (!ev) { this.clearStage(); this.decideEnding(); return; }
+    if (ev.day > S.day || (ev.day === S.day && ev.slot > S.slot)) {
+      if (ev.day !== S.day) { S.wx = this.weatherFor(ev.day); }
+      S.day = ev.day; S.slot = ev.slot;
+      this.io.clock && this.io.clock(this);
     }
-    // 2) free action
-    const spec = this.menuSpec();
-    const act = await this.io.hub(spec, this);
-    if (!act) return;
-    await this.doAct(act);
+    S.done[ev.id] = 1; S.tmp = { forced: ev.id }; S.tmpScenes = {};
+    if (ev.chapter != null) S.chapter = ev.chapter;
+    this.io.autosave && this.io.autosave(this);
+    this.push(ev.scene);
+  }
+  heart(c) { const S = this.S, ch = S.chars[c]; if (!ch) return 0; return (ch.beats || 0) + (S.flags['intim_' + c + '_3'] ? 1 : 0); }
+  sceneLen(id) { let n = 0; for (const o of this.D.scenes[id] || []) if (o[0] === 'say') n += (o[2] || '').length; return n; }
+  beatNext(c) {
+    const q = (this.D.beatQueue || {})[c] || [];
+    const out = [];
+    for (const e of q) {
+      if (this.S.seenEv[e.scene] || !this.D.scenes[e.scene]) continue;
+      if (!this.cond(e.cond)) continue;
+      out.push(e);
+      if (out.length >= 2 || this.sceneLen(out[0].scene) >= 260) break;
+    }
+    return out;
+  }
+  beatOrder() { return ['grev', 'jasp', 'hugh', 'bram', 'theo', 'raph', 'elia', 'zieg', 'thane', 'joren', 'flor', 'azel']; }
+  beatOptions() {
+    const S = this.S, D = this.D, out = [];
+    for (const c of this.beatOrder()) {
+      if (!D.chars[c] || !S.chars[c] || !this.visible(c) || !(S.chars[c].met || HIDDEN[c])) continue;
+      const q = this.beatNext(c); if (!q.length) continue;
+      const e = q[0], place = D.locs[e.loc] ? D.locs[e.loc].n : '';
+      const k = e.scene.split('_')[0];
+      const n = (this.D.beatQueue[c] || []).filter(x => /^(e|x)_/.test(x.scene) && this.S.seenEv[x.scene]).length;
+      const HK = Game.BEAT_HOOKS[c];
+      const hook = e.hook || ((k === 'e' || k === 'x' || k === 'flor' || k === 'azel') && HK ? HK[Math.min(n, HK.length - 1)] : null) || ({ e: '他的事還沒說完', x: '上次那件事還有下文', h: '只是想看看他', d: '約好的外出', g: '他需要疏導', w: '陪我走一段夜路', v: '他說會來找我', int: '他的狀況不太對', flor: '一扇朝東的窗', azel: '有人留了一張紙條' })[k] || '他的事還沒說完';
+      out.push({ c, q, t: this.charName(c) + '・' + place + '｜' + hook });
+    }
+    return out;
+  }
+  async beatPick(prompt, fr) {
+    const S = this.S;
+    const opts = this.beatOptions();
+    if (!opts.length) return;
+    fr.pc--; const snap = this.snapshot(); fr.pc++;
+    this.lastChoiceSnap = snap; this.io.choiceSnap && this.io.choiceSnap(snap);
+    const k = await this.io.choose(this.sub(prompt || '今晚要去見誰？'), opts.map((o, i) => ({ i, t: o.t, ok: true })));
+    const o = opts[k] || opts[0];
+    const ch = S.chars[o.c];
+    ch.beats = (ch.beats || 0) + 1; ch.aff += 3; ch.bond += 4; ch.last = S.day;
+    S.beatLog = S.beatLog || []; S.beatLog.push([S.day, o.c]);
+    S.tmp.enc = o.c; S.tmp.loc = o.q[0].loc;
+    const ops = [];
+    for (const e of o.q) {
+      S.seenEv[e.scene] = 1;
+      const first = (this.D.scenes[e.scene] || []).find(x => x[0] !== 'bgm' && x[0] !== 'eff');
+      if (!first || first[0] !== 'bg') ops.push(['bg', e.loc]);
+      ops.push(['call', e.scene]);
+    }
+    this.pushTemp(ops);
   }
   menuSpec() {
     const S = this.S, D = this.D;
@@ -764,45 +809,36 @@ class Game {
     return { d: S.day, wx: S.wx, lines, tail };
   }
   // ---------- endings (結局.md priority) ----------
-  full(c) { const ch = this.S.chars[c]; return c === 'joren' ? !!this.S.flags.vow_joren && ch.aff >= 40 : ch.stage >= 4; }
-  steady(c) { const ch = this.S.chars[c]; return c === 'joren' ? ch.aff >= 25 : ch.stage >= 3; }
+  // ---------- 結局：由名簿、相處過的夜晚與關鍵選擇決定 ----------
+  full(c) {
+    const S = this.S, F = S.flags, h = this.heart(c);
+    if (c === 'cass') return !!F.cass_route_ok && !!F.confess_cass && !F.cass_part;
+    if (c === 'flor' || c === 'azel') return !!F['confess_' + c] && h >= 2;
+    return (!!F['roster_' + c] || (c === 'joren' && !!F.vow_joren)) && h >= 2;
+  }
+  steady(c) { return this.heart(c) >= 2; }
   decideEnding() {
     const S = this.S, D = this.D, F = S.flags;
     const vis = Object.keys(D.chars).filter(c => this.visible(c) && S.chars[c].met);
-    const fulls = vis.filter(c => this.full(c));
-    const pairOk = (arr) => { for (let i = 0; i < arr.length; i++) for (let j = i + 1; j < arr.length; j++) if (this.H.pair(arr[i], arr[j]) < 20) return false; return true; };
-    const pairSum = (arr) => { let s = 0; for (let i = 0; i < arr.length; i++) for (let j = i + 1; j < arr.length; j++) s += this.H.pair(arr[i], arr[j]); return s; };
+    const byHeart = (a, b) => this.heart(b) - this.heart(a) || S.chars[b].aff - S.chars[a].aff;
+    const fulls = vis.filter(c => c !== 'cass' && this.full(c)).sort(byHeart);
     let id = null;
-    // 1 forced bad endings
     for (const b of D.endings.filter(e => e.kind === 'bad' && e.flag)) if (F[b.flag]) { id = b.id; break; }
-    // 2 cass
-    if (!id && F.cass_unlocked && this.full('cass') && F.cass_route_ok && vis.filter(o => o !== 'cass').every(o => !this.steady(o) || F['parted_' + o])) id = 'solo_cass';
-    // 3 harem
-    if (!id && PUBLIC.every(c => this.full(c)) && F.public_conflict_resolved && F.cut_power_sealed) id = 'harem';
-    // 4/5 combos: choose the largest satisfied with highest pair sum
-    if (!id) {
-      const combos = D.endings.filter(e => e.kind === 'combo' || e.kind === 'core');
+    if (!id && F.cass_unlocked && this.full('cass')) { if (fulls.includes('raph')) id = 'cross_cass_raph'; else if (!fulls.length) id = 'solo_cass'; }
+    if (!id && F.cass_unlocked && F.cass_part && !fulls.length) id = 'bitter_cass';
+    if (!id && PUBLIC.every(c => F['roster_' + c] && this.heart(c) >= 1) && F.public_conflict_resolved && F.cut_power_sealed) id = 'harem';
+    if (!id && fulls.length >= 2) {
       let best = null, bs = -1;
-      for (const e of combos) {
+      for (const e of D.endings.filter(e => e.kind === 'combo' || e.kind === 'core')) {
         if (!e.members.every(c => fulls.includes(c))) continue;
-        if (!pairOk(e.members)) continue;
-        if (e.kind === 'core' && SEVENTH.filter(c => !e.members.includes(c)).some(c => this.steady(c))) continue;
         if (e.need && !this.cond(e.need)) continue;
-        const sc = e.members.length * 1000 + pairSum(e.members) + this.rosterBonus(e.members);
+        const sc = e.members.length * 1000 + e.members.reduce((a, c) => a + this.heart(c), 0) + this.rosterBonus(e.members);
         if (sc > bs) { bs = sc; best = e; }
       }
       if (best) id = best.id;
     }
-    // 6 solo (only one full, others below steady)
-    if (!id && fulls.length >= 1) {
-      const cand = fulls.filter(c => vis.filter(o => o !== c).every(o => !this.steady(o) || F['parted_' + o]));
-      if (cand.length) id = 'solo_' + cand.sort((a, b) => S.chars[b].aff - S.chars[a].aff)[0];
-    }
-    // 8 bittersweet: someone steady but not full → that person's bittersweet; else lonely register
-    if (!id) {
-      const st = vis.filter(c => this.steady(c)).sort((a, b) => S.chars[b].aff - S.chars[a].aff);
-      if (st.length) id = 'bitter_' + st[0];
-    }
+    if (!id && fulls.length) id = this.heart(fulls[0]) >= 3 ? 'solo_' + fulls[0] : 'bitter_' + fulls[0];
+    if (!id) { const st = vis.filter(c => c !== 'cass' && this.steady(c)).sort(byHeart); if (st.length) id = 'bitter_' + st[0]; }
     if (!id) id = 'bad_noname';
     if (!D.endings.find(e => e.id === id)) id = 'bad_noname';
     S.ending = id; S.phase = 'end';
@@ -813,6 +849,20 @@ class Game {
   }
   rosterBonus(members) { let b = 0; members.forEach(m => { if (this.S.flags['roster_' + m]) b += 10; }); return b; }
 }
+Game.BEAT_HOOKS = {
+  grev: ['隊長還沒交代的事', '他夜裡一個人練劍', '他把累藏得太好', '營房那盞不肯熄的燈', '他終於肯說一次累', '他想要一個早晨', '最後一段他自己的路'],
+  jasp: ['那個愛笑的記錄員', '他筆記裡的空白', '報告寫給誰看', '他的玩笑開始不像玩笑', '一份只寄給我的東西', '他不想再寫報告', '笑容底下的那句話'],
+  hugh: ['他總是戴著耳罩', '太吵的世界', '他聽見了不該聽的', '把音量調小一點', '觀星臺上的安靜', '他第一次不躲', '只剩我的聲音'],
+  bram: ['不肯多說話的人', '他身上的舊傷', '他還記得前任嚮導', '他怕我也會消失', '還在的人', '擁抱比話重', '他要我答應一件事'],
+  theo: ['年紀最小的那一個', '他後頸的裝置', '他想證明自己不是工具', '遠程的開關', '他不是零件', '他叫我的名字', '他要我當他的錨'],
+  raph: ['疏導室的醫師', '一杯等人的茶', '他抽屜裡的程序', '他不肯開的刀', '處方以外的話', '他摘下眼鏡', '那份改寫過的程序'],
+  elia: ['那位皇太子', '金線領口下的人', '王室的請帖', '他不甘只被當成王室', '宮裡的那扇窗', '他想主導，也想被打斷', '一份法理之外的邀請'],
+  zieg: ['第一隊的那個人', '他只想贏', '演武之後的他', '他問我還能不能更深', '輸給我的那一次', '他開始先問', '他想要的不是勝利'],
+  thane: ['夜路上的影子', '他不留名字', '碼頭邊的燈', '下街的火', '他敲了三下窗', '他終於說了名字'],
+  joren: ['東門的值班衛兵', '沒有精神線的人', '他手是熱的', '他傻站著等', '一份不靠線的約', '到早上為止', '他想守的東西'],
+  flor: ['一扇朝東的窗', '沒寄出的信', '他想被看見', '他要我說一句真話', '窗外的早晨'],
+  azel: ['留紙條的人', '舊評級所的事', '他要我安全', '他終於靠近', '他想留下來']
+};
 Game.NPC_SPEAKERS = { '教官': 'instr', '老教官': 'oldinstr', '護士': 'nurse', '書記官': 'clerk', '低年級': 'junior', '低年級生': 'junior', '衛兵': 'guard', '護衛': 'guard', '講師': 'lector', '評級官': 'rater', '老闆娘': 'innkeep', '侍從': 'attendant', '館員': 'librarian', '圖書館員': 'librarian', '見習生': 'trainee' };
 const QZ = { Game, SLOTS, WEEK, PUBLIC, SEVENTH, HIDDEN, LAST_DAY };
 if (typeof module !== 'undefined' && module.exports) module.exports = QZ; else root.QZ = QZ;

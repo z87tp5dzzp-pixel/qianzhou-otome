@@ -81,6 +81,11 @@ button { font:inherit; color:inherit; background:none; border:0; padding:0; curs
 #clist button:hover, #clist button:active { color:#fff; background:linear-gradient(90deg, rgba(var(--d-rgb),0), rgba(var(--d-rgb),.86) 18%, rgba(var(--d-rgb),.86) 82%, rgba(var(--d-rgb),0)); }
 #clist button .lie { display:inline-block; font-size:16px; padding:0 8px; margin-right:10px; border:1px solid var(--rose); color:var(--rose); vertical-align:middle; }
 #choices.noprompt #clist { top:40px; }
+#clist > button.beat b { display:block; font-weight:normal; color:#efe6cf; letter-spacing:.06em; }
+#clist > button.beat span { display:block; font-size:.8em; color:rgba(243,238,228,.62); }
+#clist.many { display:grid; grid-template-columns:1fr 1fr; grid-auto-rows:max-content; align-content:center; gap:10px 14px; bottom:64px; width:880px; max-width:98%; }
+#clist.many.over { align-content:start; }
+#clist.many > button { padding:6px 18px; font-size:20px; line-height:1.35; }
 #hubpanel { top:56px !important; }
 /* ---------- hub ---------- */
 #hubpanel { position:absolute; left:0; right:0; top:74px; bottom:0; z-index:7; padding:10px 40px 22px; display:flex; flex-direction:column; }
@@ -239,3 +244,6 @@ button { font:inherit; color:inherit; background:none; border:0; padding:0; curs
 #game.small #gmenu .gm-nav button, #game.touch #gmenu .gm-nav button { font-size:24px; padding:2px 0; }
 #game.small #gmenu .gm-return, #game.touch #gmenu .gm-return { font-size:28px; }
 #game.small #gmenu .gm-nav { bottom:80px; }
+/* 見誰：多選項兩欄 */
+#game.small #clist.many { width:1240px; bottom:84px; gap:10px 16px; }
+#game.small #clist.many > button, #clist.many > button { min-height:0; padding:6px 18px; font-size:24px; line-height:1.3; }

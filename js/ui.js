@@ -361,9 +361,11 @@ function makeIO(my) {
       T.snapFn = () => T.lastChoice;
       return new Promise(res => {
         $('#cprompt').textContent = prompt || ''; const l = $('#clist'); l.innerHTML = '';
-        opts.forEach((o, k) => { const b = el('button', '', (o.lie ? '<span class="lie">小謊</span>' : '') + esc(o.t)); b.onclick = e => { e.stopPropagation(); Snd.unlock(); show('#choices', false); res(k); }; l.appendChild(b); });
+        const beat = opts.length > 1 && opts.every(o => o.t.includes('｜'));
+        l.classList.toggle('many', beat && opts.length > 4);
+        opts.forEach((o, k) => { const bt = beat ? o.t.split('｜') : null; const b = el('button', beat ? 'beat' : '', bt ? '<b>' + esc(bt[0]) + '</b><span>' + esc(bt.slice(1).join('｜')) + '</span>' : (o.lie ? '<span class="lie">小謊</span>' : '') + esc(o.t)); b.onclick = e => { e.stopPropagation(); Snd.unlock(); show('#choices', false); res(k); }; l.appendChild(b); });
         $('#choices').classList.toggle('noprompt', !prompt);
-        show('#window', true); $('#window').classList.add('done');
+        show('#window', !beat); $('#window').classList.add('done');
         show('#choices', true); show('#quick', true);
         fitChoices();
       });
